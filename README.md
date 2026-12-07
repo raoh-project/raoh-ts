@@ -191,7 +191,8 @@ issue's init, a property of an encoder and the overrides of a catalogue by the p
 An element, option or member that is a getter, and an array that is no array, are refused with a
 `TypeError` where they are given. So is a function that is none, and a decoder, a field, an encoder
 or a message resolver that lacks a method it is asked for or has a getter in its place: each method
-is read as a value, once, and only called. A path, an issue or a decimal handed to a method that
+is read as a value, once, and only called. A function is called as the language calls one, never
+through its own `call`, `apply` or `bind`, which it may hold as anything. A path, an issue or a decimal handed to a method that
 takes one is refused unless this copy of the library made it, before anything of it is read.
 `ValueSet.of` reads an iterable that is no array by its iterator, which is what it takes. A list
 decoder's `metaValue` reads each list by its indexes too, so what an issue says of a required
@@ -206,8 +207,9 @@ reaches is part of: a class of the program's that extends a list decoder and cal
 `super.metaValue`, and the decoders within a `lazy` one, so that what is shared is said once and a
 lazy decoder says no deeper than it reads. A `metaValue` of the program's, the `says` of a `Field`
 it makes and the function it gives `lazy` are the program's code, and what a saying gives them is
-theirs to change: every `metaValue` they call, `super.metaValue` included, says its value anew and
-keeps nothing of it, so the time they take on a value that shares its parts is theirs to bound.
+theirs to change, as are the lists they make: every `metaValue` they call, `super.metaValue`
+included, says its value anew, asks anew whether a list has a hole, and keeps nothing of either,
+so the time they take on a value that shares its parts is theirs to bound.
 What they give is kept as what the decoder said, wherever the part is held again. A `Proxy` is what
 JavaScript leaves no way around: it is read through its traps.
 
@@ -216,11 +218,13 @@ and so `unique`, `contains`, `containsAll` and `ValueSet`, compares two values o
 model does, a set by its members each counted once and a map by its members in any order, and a
 value outside it by the `equals` its class has, or as itself alone where it has none; a getter
 named `equals` is no such method, and is not run. Within one comparison two values compared once
-are not compared again, whatever the answer, an `equals` asked once a pair; an `equals` that
-compares its parts with `same` asks within the comparison under way. So values that share their
-parts are compared in time that grows with the parts, not with the places they are held. The
-answer for a pair is kept for that comparison alone, so `unique` over many values keeps no answer
-for each pair of them. A list,
+are not compared again, whatever the answer, an `equals` asked once a pair. So values of the model
+that share their parts are compared in time that grows with the parts, not with the places they
+are held. The answer for a pair is kept for that comparison alone, so `unique` over many values
+keeps no answer for each pair of them. An `equals` is the program's code, which may make values of
+its own and change them: a `same` it asks is a comparison of its own, which uses nothing the one
+that asked it found and keeps nothing for it, so the time an `equals` that compares its parts
+with `same` takes on values that share them is its own to bound. A list,
 set, map or record that holds itself or nests deeper than 1000 is outside the model, so a
 comparison always ends. Whether a value is in the model is told from the whole of what it holds,
 read once, so it does not depend on what was compared before it. A value that carries the name of one of this library's classes and that
@@ -290,7 +294,9 @@ holds is the depth of the input, and how much stack a level costs depends on the
 read it. A recursion written without `lazy`, as a function given to `decoder` that calls the
 decoder again, has no such bound. A lazy decoder that reads its input again at the same path
 within itself, reading nothing below it, would never end, and is refused with a `TypeError` where
-it does. Where the function given to `lazy` throws, so does the use that asked for its decoder, and
+it does; a path is the same as another that writes the same pointer, however each was made. Two
+decodes begun one within the other are told apart by what they read, not by their paths: one
+begun at the root of the input the other is reading there is a read of that input within itself. Where the function given to `lazy` throws, so does the use that asked for its decoder, and
 the next use asks again; a function that uses the decoder it is making is refused with a
 `TypeError`. What
 an issue says of a value, as `contains` says the element it is to find, is said through a lazy

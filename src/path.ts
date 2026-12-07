@@ -38,15 +38,16 @@ export function depthOf(path: Path): number {
 let parentIn: (path: Path) => Path | undefined;
 
 /**
- * Whether `path` is `ancestor` or below it, `steps` segments further down: the same path object
- * reached by walking up, as a decoder makes a child of the path it was given.
+ * Whether `path` is `ancestor` or below it, `steps` segments further down: a path equal to
+ * `ancestor` reached by walking up. A decoder that makes a child of the path it was given reaches
+ * that very path; one that makes its paths anew reaches an equal one.
  */
 export function isBelow(path: Path, ancestor: Path, steps: number): boolean {
   let at: Path | undefined = path;
   for (let i = 0; i < steps && at !== undefined; i += 1) {
     at = parentIn(at);
   }
-  return at === ancestor;
+  return at !== undefined && (at === ancestor || at.equals(ancestor));
 }
 
 /**

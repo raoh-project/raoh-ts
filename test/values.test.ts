@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Comparison, comparand } from "../src/meta.ts";
 import {
+  Chain,
   Decimal,
   Decoder,
   Field,
@@ -39,6 +40,7 @@ import {
   oneOf,
   optionalNullableField,
   presentWith,
+  recoverWith,
   type Result,
   same,
   strict,
@@ -239,28 +241,25 @@ test("asks the program what its own values mean, and only that", () => {
   }
   assert.equal(same(new Posing(), new Posing()), false);
 
-  // An equals that compares its parts with same asks within the comparison under way, so values
-  // whose parts are shared are compared once a pair: 10 levels, each holding the one below directly
-  // and through a node of its own, so that each pair is reached from two equals.
-  let compared = 0;
-  class Node {
-    readonly kids: Node[];
-    constructor(kids: Node[]) {
-      this.kids = kids;
-    }
-    equals(other: unknown): boolean {
-      compared += 1;
-      return other instanceof Node && same(this.kids, other.kids);
+  // An equals is the program's code, which may make lists of its own and change them: a same it
+  // asks is a comparison of its own, which answers for them as they are when it is asked. A list
+  // changed after it was compared is compared as it is now, one made to hold itself as itself alone.
+  class Scratch {
+    equals(): boolean {
+      const mine: unknown[] = [1];
+      const other: unknown[] = [1];
+      const before = same(mine, other);
+      mine.push(2);
+      const longer = same(mine, other);
+      const held: unknown[] = [2];
+      const again: unknown[] = [2];
+      same(held, again);
+      held[0] = held;
+      again[0] = again;
+      return before && !longer && !same(held, again);
     }
   }
-  let left = new Node([]);
-  let right = new Node([]);
-  for (let i = 0; i < 10; i += 1) {
-    left = new Node([left, new Node([left])]);
-    right = new Node([right, new Node([right])]);
-  }
-  assert.equal(same(left, right), true);
-  assert.equal(compared, 21);
+  assert.equal(same(new Scratch(), new Scratch()), true);
 });
 
 test("reads a value of the library's only where its own constructor made it, and runs none of the program's code", () => {
@@ -709,6 +708,51 @@ test("reads the arrays and options a program configures the library with by what
     assert.throws(read, TypeError);
   }
   assert.equal(Decimal.of(1).equals(unread), false);
+
+  // A function of the program's is called as the language calls one: its call, apply and bind are
+  // its own to hold as anything, and none is read.
+  const armed = <F extends object>(f: F): F => {
+    for (const name of ["call", "apply", "bind"]) {
+      Object.defineProperty(f, name, { get: never });
+    }
+    return f;
+  };
+  class Custom extends Decoder<number> {
+    decodeAt(input: unknown): Result<number> {
+      return typeof input === "number" ? ok(input) : failed(new Issue("custom"));
+    }
+    metaValue(value: number): unknown {
+      return value;
+    }
+  }
+  armed(Custom.prototype.decodeAt);
+  armed(Custom.prototype.metaValue);
+  assert.equal(list(new Custom()).contains(1).decode([]).issues?.list[0]?.message(), "must contain 1");
+  class Kept extends ListDecoder<number> {
+    override metaValue(value: number[]): unknown {
+      return super.metaValue(value);
+    }
+  }
+  armed(Kept.prototype.metaValue);
+  assert.deepEqual(new Kept((input) => ok(input as number[]), int()).metaValue([1]), [1]);
+  const own = { readAt: armed((input: unknown) => ok(input)), metaValue: armed((value: unknown) => value) };
+  assert.deepEqual(object(own as unknown as Field<unknown>).decode(1).value, [1]);
+  const made = new Field("a", armed((input: unknown) => ok(input)), armed((value: unknown) => value));
+  assert.equal(list(object(made)).contains([1]).decode([]).issues?.list[0]?.message(), "must contain [1]");
+  class Equal {
+    equals(other: unknown): boolean {
+      return other instanceof Equal;
+    }
+  }
+  armed(Equal.prototype.equals);
+  assert.equal(same(new Equal(), new Equal()), true);
+  const encoder = { encode: armed((value: number) => String(value)) };
+  assert.deepEqual(encode.object(encode.property("a", armed((v: { a: number }) => v.a), encoder)).encode({ a: 1 }), { a: "1" });
+  assert.equal(new Issue("custom").message({ resolve: armed(() => "said") }), "said");
+  assert.equal(Messages.english.withFallback(armed(() => "fallen")).resolve(new Issue("unheard")), "fallen");
+  const functions = int().map(armed((n: number) => n)).flatMap(armed((n: number) => ok(n))).refine(armed(() => true), armed(() => new Issue("custom")));
+  assert.equal(lazy(armed(() => functions)).decode(1).value, 1);
+  assert.equal(recoverWith(decoder(armed(() => failed(new Issue("custom")))), armed(() => 0)).decode(1).value, 0);
 });
 
 test("says the value a list decoder gave as its check reads it, each part once", () => {
@@ -805,6 +849,23 @@ test("says the value a list decoder gave as its check reads it, each part once",
   const compared = { decodeAt: (input: unknown) => ok(input), metaValue: () => new Compared() } as unknown as Decoder<unknown>;
   const set = object(field("b", ints), field("c", list(compared).toSet()));
   assert.deepEqual((set.metaValue([one, ValueSet.of([1, 2])]) as unknown[])[0], [1]);
+  // Whether a list of the program's has a hole is asked anew each time it is said within its code:
+  // one filled after it was said with a hole, and one emptied after it was said whole.
+  const floats = list(float());
+  class Filled extends Chain<number> {
+    override metaValue(value: number): unknown {
+      const scratch = [value];
+      delete scratch[0];
+      floats.metaValue(scratch);
+      scratch[0] = value;
+      const filled = floats.metaValue(scratch) as Float[];
+      delete scratch[0];
+      return [filled, floats.metaValue(scratch)];
+    }
+  }
+  const [[filled, emptied]] = list(new Filled(() => ok(0))).metaValue([Math.fround(0.1)]) as [[Float[], unknown[]]];
+  assert.equal(filled[0]?.width, 32);
+  assert.equal(0 in emptied, false);
 
   // A saying thrown out of, and caught by a class of the program's, leaves the rest of the saying
   // whole: the list holding a part 995 levels deep is cut 6 levels down, and said whole 1 level down.

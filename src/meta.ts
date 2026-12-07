@@ -5,7 +5,7 @@
 // comparing asks what the program says its values mean, and writing asks nothing of the program.
 
 import { Decimal } from "./decimal.ts";
-import { GETTER, elementAt, hasHole, inWords, inheritedProperty, nameOf } from "./data.ts";
+import { GETTER, callFunction, elementAt, hasHole, inWords, inheritedProperty, nameOf } from "./data.ts";
 import { Float, compareFloats } from "./float.ts";
 import { type Issues, issuesOf } from "./issue.ts";
 import { type MetaKind, eachMember, eachSetMember, holdsOthers, lexemeText, metaKindOf, setMembers } from "./metadata.ts";
@@ -39,25 +39,13 @@ const DEPTH = 1000;
  * does not rely on.
  */
 export function same(a: unknown, b: unknown): boolean {
-  return comparisonUnderWay().same(a, b);
+  return new Comparison().same(a, b);
 }
 
 /** Whether `value` occurs in `values`, compared as {@link same} compares them. */
 export function includesSame(values: readonly unknown[], value: unknown): boolean {
-  const comparison = comparisonUnderWay();
+  const comparison = new Comparison();
   return values.some((each) => comparison.same(each, value));
-}
-
-/** The comparison answering a question now, while it asks an `equals` of the program's. */
-let underWay: Comparison | undefined;
-
-/**
- * The comparison to answer a question with: the one under way where an `equals` it asks asks
- * {@link same} in turn, as an `equals` that compares its parts does, so that its question is part
- * of the one under way and the pairs it reaches are compared once; a new one otherwise.
- */
-export function comparisonUnderWay(): Comparison {
-  return underWay ?? new Comparison();
 }
 
 declare const COMPARAND: unique symbol;
@@ -78,7 +66,7 @@ export type Comparand = { readonly [COMPARAND]: true };
  * holding itself is compared as itself alone even after it no longer does.
  */
 export function comparand(value: unknown): Comparand {
-  return comparisonUnderWay().comparand(value) as Comparand;
+  return new Comparison().comparand(value) as Comparand;
 }
 
 /**
@@ -90,6 +78,8 @@ export function comparand(value: unknown): Comparand {
  *
  * What it remembers holds while the values do not change. Nothing of the library's changes them,
  * and an `equals` it asks keeps the contract {@link same} relies on, so they do not during one run.
+ * An `equals` is the program's code, which may make values of its own and change them: a `same`
+ * it asks is a comparison of its own, which uses nothing this one found and keeps nothing here.
  */
 export class Comparison {
   /** The height of each list, set, map and record read: `OUTSIDE` for one outside the model. */
@@ -102,8 +92,6 @@ export class Comparison {
    * a comparand keeps is paired as the comparand's, since it is compared by the rule kept with it.
    */
   readonly #compared = new Map<unknown, Map<unknown, boolean>>();
-  /** Whether a question is being answered, which a `same` asked by an `equals` it asks is part of. */
-  #asking = false;
   /** The members of each set compared, each counted once. */
   readonly #members = new Map<object, readonly unknown[]>();
   /** What {@link comparand} made of each value. */
@@ -115,17 +103,9 @@ export class Comparison {
    * one another keeps no answer for each pair of them.
    */
   same(a: unknown, b: unknown): boolean {
-    if (this.#asking) {
-      return this.#same(a, b);
-    }
-    const outer = underWay;
-    this.#asking = true;
-    underWay = this;
     try {
       return this.#same(a, b);
     } finally {
-      this.#asking = false;
-      underWay = outer;
       this.#compared.clear();
     }
   }
@@ -425,7 +405,7 @@ function sameOutside(a: unknown, rule: Rule, b: unknown): boolean {
   if (rule.owner !== undefined && !(madeBy(b) === rule.owner && Object.getPrototypeOf(b) === Object.getPrototypeOf(a))) {
     return false;
   }
-  return rule.equals.call(a, b) === true;
+  return callFunction(rule.equals, a, b) === true;
 }
 
 /**

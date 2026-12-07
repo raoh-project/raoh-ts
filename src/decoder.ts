@@ -1,7 +1,7 @@
 // A value that describes how to read an input, and the ways decoders compose.
 
 import { func, message as givenMessage, string, withMethods } from "./arguments.ts";
-import { hasHole, inWords, inheritedProperty } from "./data.ts";
+import { boundTo, callFunction, hasHole, inWords, inheritedProperty } from "./data.ts";
 import { ofThisCopy } from "./copy.ts";
 import { DEPTH, parse } from "./input.ts";
 import { Issue, Issues, type Result, failed, ok } from "./issue.ts";
@@ -41,7 +41,7 @@ export function readerOf<T>(decoder: Decoder<T>, what = "a decoder"): Run<T> {
   if (decoder instanceof Around && decodeAt === Around.prototype.decodeAt) {
     return runOfAround(decoder);
   }
-  return decodeAt.bind(decoder);
+  return boundTo(decodeAt, decoder);
 }
 
 /**
@@ -131,11 +131,11 @@ export function sayingOfTheLibrary(say: (value: never) => unknown): void {
 export function asTheProgram(say: (value: never) => unknown, self: unknown, value: unknown): unknown {
   const now = reading;
   if (now === undefined) {
-    return (say as (value: unknown) => unknown).call(self, value);
+    return callFunction(say, self, value);
   }
   now.program += 1;
   try {
-    return (say as (value: unknown) => unknown).call(self, value);
+    return callFunction(say, self, value);
   } finally {
     now.program -= 1;
   }
@@ -150,19 +150,20 @@ export function asTheProgram(say: (value: never) => unknown, self: unknown, valu
  */
 export function sayerOf(sayer: unknown, what: string): (value: unknown) => unknown {
   const say = inheritedProperty(withMethods(sayer, what, "metaValue"), "metaValue") as (value: unknown) => unknown;
+  const says = boundTo(say, sayer);
   if (LIBRARY_SAYINGS.has(say)) {
-    return say.bind(sayer);
+    return says;
   }
   // As asTheProgram calls it, written out here: a decoder that holds itself calls this once a
   // level, and a call of asTheProgram's in between would cost the stack another.
   return (value) => {
     const now = reading;
     if (now === undefined) {
-      return say.call(sayer, value);
+      return says(value);
     }
     now.program += 1;
     try {
-      return say.call(sayer, value);
+      return says(value);
     } finally {
       now.program -= 1;
     }
@@ -189,7 +190,7 @@ export function sayHolder<D extends object, H extends object>(
   const { now, began } = beginSaying();
   if (now.program > 0) {
     // The program's code runs within a saying under way, so this call began none to end.
-    return say.call(decoder, holder);
+    return callFunction(say, decoder, holder);
   }
   try {
     const before = saidBefore(now, decoder, holder);
@@ -197,7 +198,7 @@ export function sayHolder<D extends object, H extends object>(
       return before.said;
     }
     const outer = startSaid(now);
-    const said = say.call(decoder, holder);
+    const said = callFunction(say, decoder, holder);
     const reached = now.reached;
     now.reached = Math.max(outer, reached);
     keep(now, decoder, holder, said, reached);
@@ -209,13 +210,20 @@ export function sayHolder<D extends object, H extends object>(
   }
 }
 
-/** Whether `list` has a hole, asked once within the saying under way however many places hold it. */
+/**
+ * Whether `list` has a hole, asked once within the saying under way however many places hold it.
+ * Within the program's code, which may change a list of its own between two sayings, it is asked
+ * anew each time and kept nowhere, as what is said there is.
+ */
 export function holeIn(list: readonly unknown[]): boolean {
-  const holes = reading?.holes;
-  let hole = holes?.get(list);
+  const now = reading;
+  if (now === undefined || now.program > 0) {
+    return hasHole(list);
+  }
+  let hole = now.holes.get(list);
   if (hole === undefined) {
     hole = hasHole(list);
-    holes?.set(list, hole);
+    now.holes.set(list, hole);
   }
   return hole;
 }
@@ -507,7 +515,7 @@ let lazyDepth = 0;
 
 /**
  * How deep `input` at `path` is in what is being decoded. Below the path of the innermost lazy
- * decoder, it is as many levels deeper as it is below that path; at that very path, as deep where
+ * decoder, it is as many levels deeper as it is below that path; at that path, as deep where
  * it is the same input, as the decoders of a level read it, and a level deeper where it is another,
  * as a decode begun within reads a part from the root. At a path not below it, a decode was begun
  * within: a level deeper, and as deep again as `path`.
@@ -574,8 +582,8 @@ class Lazy<T> extends Decoder<T> {
       return failed(new Issue("invalid_format", { messageKey: INVALID_FORMAT_DEPTH, meta: { max: DEPTH }, path }));
     }
     // A call within another is as deep or deeper, so the calls at this depth are the last ones. Each
-    // is at this very path: `depthWithin` counts a call as deep as the one it is within only at
-    // that one's path, and with its input.
+    // is at a path equal to this one: `depthWithin` counts a call as deep as the one it is within
+    // only at a path equal to that one's, and with its input.
     for (let i = this.#depths.length - 1; i >= 0 && this.#depths[i] === depth; i -= 1) {
       if (Object.is(this.#inputs[i], input)) {
         throw new TypeError(`a lazy decoder reads the input at ${path.toString() || "the root"} within itself, which never ends`);

@@ -1,7 +1,7 @@
 // Encoders: writing a value as JSON.
 
 import { func, option, text, withMethods } from "./arguments.ts";
-import { inWords, inheritedProperty } from "./data.ts";
+import { boundTo, inWords, inheritedProperty } from "./data.ts";
 
 /** A value JSON can carry. */
 export type Json = null | boolean | number | string | readonly Json[] | { readonly [member: string]: Json };
@@ -28,7 +28,7 @@ export interface Property<T> {
  */
 function writerOf<P>(encoder: Encoder<P>): (value: P) => Json {
   const encode = inheritedProperty(withMethods(encoder, "an encoder", "encode"), "encode") as Encoder<P>["encode"];
-  return (value) => encode.call(encoder, value);
+  return boundTo(encode, encoder);
 }
 
 /** A member `name` holding what `encoder` writes of what `getter` reads of the value. */
@@ -81,7 +81,7 @@ export function object<T>(...properties: readonly Property<T>[]): Encoder<T> {
     if (typeof write !== "function") {
       throw new TypeError(`the property ${name} writes with a function, not ${inWords(write)}`);
     }
-    fixed.push([name, (value: T) => (write as (this: Property<T>, value: T) => Json).call(p, value)]);
+    fixed.push([name, boundTo(write as (value: T) => Json, p)]);
   }
   return {
     encode: (value) => {

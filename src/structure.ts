@@ -20,8 +20,8 @@ import {
 } from "./decoder.ts";
 import { elementsOf, isObject, kindOf, memberOf, membersOf } from "./input.ts";
 import { type Failed, Issue, Issues, type Result, failed, ok } from "./issue.ts";
-import { GETTER, eachEntryOf, elementAt, hasHole, inheritedProperty, isMap, isRecord, ownProperties } from "./data.ts";
-import { type Comparand, comparand, compareCodePoints, comparisonUnderWay, includesSame, keyOf } from "./meta.ts";
+import { GETTER, boundTo, eachEntryOf, elementAt, hasHole, inheritedProperty, isMap, isRecord, ownProperties } from "./data.ts";
+import { type Comparand, Comparison, comparand, compareCodePoints, includesSame, keyOf } from "./meta.ts";
 import { described, describedMeta } from "./metadata.ts";
 import { type Path, pathArgument } from "./path.ts";
 import { string } from "./scalars.ts";
@@ -175,7 +175,7 @@ export class ListDecoder<E> extends Chain<E[]> {
       throw new RangeError("containsAll takes at least one element");
     }
     return this.check((list) => {
-      const comparison = comparisonUnderWay();
+      const comparison = new Comparison();
       const missing = required.filter(({ compared }) => !list.some((each) => comparison.same(each, compared)));
       return missing.length > 0
         ? new Issue("missing_elements", {
@@ -245,7 +245,7 @@ function duplicatesIn<E>(list: readonly E[]): E[] {
   const seen: E[] = [];
   const seenKeys = new Set<string>();
   const reported = new Set<string>();
-  const comparison = comparisonUnderWay();
+  const comparison = new Comparison();
   const same = (a: unknown, b: unknown): boolean => comparison.same(a, b);
   const occurs = (values: readonly unknown[], value: unknown): boolean => values.some((each) => same(each, value));
   for (const element of list) {
@@ -438,7 +438,7 @@ sayingOfTheLibrary(Field.prototype.metaValue);
 /** How `field` reads, as {@link readerOf} gives how a decoder reads. */
 function readerOfField<T>(field: Field<T>, what: string): Run<T> {
   const readAt = inheritedProperty(withMethods(field, what, "readAt", "metaValue"), "readAt") as Field<T>["readAt"];
-  return field instanceof Field && readAt === Field.prototype.readAt ? runOfField(field) : readAt.bind(field);
+  return field instanceof Field && readAt === Field.prototype.readAt ? runOfField(field) : boundTo(readAt, field);
 }
 
 /**

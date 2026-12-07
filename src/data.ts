@@ -9,11 +9,41 @@
 // of its own classes through that class. A property that is a getter is not read: whoever reads
 // says so.
 //
+// A function the program hands over is such a value too: its `call`, `apply` and `bind` are
+// properties it may hold as anything, so it is called as the language calls a function, through
+// {@link callFunction} or {@link boundTo}, and never asked for them.
+//
 // A `Proxy` runs one of its traps on each of these reads, and JavaScript gives no way to tell a
 // proxy from what it stands for: a proxy is read as its traps answer, and what one throws is
 // thrown.
 
+const functionCall = Function.prototype.call;
+const functionBind = Function.prototype.bind;
+const reflectApply = Reflect.apply;
+
+/**
+ * `f` called with `self` as `this` and `args` as its arguments, as the language calls a function:
+ * `Function.prototype.call` as it was when this module was read, bound to call the function it is
+ * handed first, so that nothing of `f` is read, where `f.call` reads its `call`. Every function the
+ * library calls with a `this` of its choosing is called through this or {@link boundTo}, its own
+ * included.
+ */
+export const callFunction: (f: Function, self: unknown, ...args: unknown[]) => unknown = reflectApply(functionBind, functionCall, [
+  functionCall,
+]);
+
+/**
+ * `f` bound to `self`: a function that calls `f` with `self` as `this` and the arguments it is
+ * given. It is `Function.prototype.call` bound to `f` and `self`, so it reads nothing of `f`, where
+ * `f.bind` reads its `bind`, and binding `f` itself would read its `length` and its `name`; and a
+ * call of it costs the stack what a call of `f.bind(self)` does.
+ */
+export function boundTo<F extends Function>(f: F, self: unknown): F {
+  return reflectApply(functionBind, functionCall, [f, self]) as F;
+}
+
 const mapEntries = Map.prototype.entries;
+const objectToString = Object.prototype.toString;
 const mapGet = Map.prototype.get;
 const setValues = Set.prototype.values;
 const mapSize = Object.getOwnPropertyDescriptor(Map.prototype, "size")?.get as (this: object) => number;
@@ -38,7 +68,7 @@ function holdsSlot(size: (this: object) => number, value: unknown): boolean {
     return false;
   }
   try {
-    size.call(value);
+    callFunction(size, value);
     return true;
   } catch {
     // The built-in getter refuses a receiver without its slot, and does nothing else.
@@ -103,12 +133,12 @@ export function entriesOf<K, V>(map: ReadonlyMap<K, V>): [K, V][] {
 
 /** The entries of `map` one at a time, as `Map` itself holds them, whatever class extends it. */
 export function eachEntryOf<K, V>(map: ReadonlyMap<K, V>): IterableIterator<[K, V]> {
-  return mapEntries.call(map) as IterableIterator<[K, V]>;
+  return callFunction(mapEntries, map) as IterableIterator<[K, V]>;
 }
 
 /** The members of `set` one at a time, as `Set` itself holds them, whatever class extends it. */
 export function eachMemberOf<E>(set: ReadonlySet<E>): IterableIterator<E> {
-  return setValues.call(set) as IterableIterator<E>;
+  return callFunction(setValues, set) as IterableIterator<E>;
 }
 
 /**
@@ -130,12 +160,12 @@ export function* eachOwnProperty(value: object): Generator<[string, unknown]> {
 
 /** The value `map` holds for `key`, as `Map` itself holds it. */
 export function entryOf<K, V>(map: ReadonlyMap<K, V>, key: K): V | undefined {
-  return mapGet.call(map, key) as V | undefined;
+  return callFunction(mapGet, map, key) as V | undefined;
 }
 
 /** The members of `set`, as `Set` itself holds them, whatever class extends it. */
 export function membersOfSet<E>(set: ReadonlySet<E>): E[] {
-  return [...(setValues.call(set) as IterableIterator<E>)];
+  return [...(callFunction(setValues, set) as IterableIterator<E>)];
 }
 
 /**
@@ -172,7 +202,7 @@ export function isRecord(value: unknown): value is object {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
     return false;
   }
-  return toStringTagOf(value) !== GETTER && Object.prototype.toString.call(value) === "[object Object]";
+  return toStringTagOf(value) !== GETTER && callFunction(objectToString, value) === "[object Object]";
 }
 
 /**

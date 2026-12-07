@@ -749,9 +749,10 @@ test("reads through lazy a value nested as deep as parse reads, and gives an iss
   assert.throws(() => loop.decode("x"), { name: "TypeError", message: /within itself/ });
   assert.equal(lazy(() => lazy(() => int())).decode(1).issues, undefined);
   assert.throws(() => lazy(1 as never), TypeError);
-  // The same input at another path of the same depth is read on, and stops at the bound.
-  const elsewhere: Decoder<unknown> = lazy(() => decoder((input, path) => elsewhere.decodeAt(input, Path.of(path.isRoot ? "a" : "b"))));
-  assert.equal(elsewhere.decode(1).issues?.list[0]?.messageKey, INVALID_FORMAT_DEPTH);
+  // The same input at another path of the same depth is read on; at a path equal to its own, made
+  // anew, it would never end, and is refused there.
+  const elsewhere: Decoder<unknown> = lazy(() => decoder((input, path) => elsewhere.decodeAt(input, path.isRoot ? Path.of("a") : Path.parse("/b"))));
+  assert.throws(() => elsewhere.decode(1), { name: "TypeError", message: /at \/b within itself/ });
 
   // A throw from the function keeps nothing, and the next use asks it again; a function that uses
   // the decoder it is making is refused.

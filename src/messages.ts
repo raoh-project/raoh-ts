@@ -2,7 +2,7 @@
 
 import { func, members, string, text, withMethods } from "./arguments.ts";
 import { ofThisCopy, privately, token } from "./copy.ts";
-import { inWords, inheritedProperty } from "./data.ts";
+import { boundTo, inWords, inheritedProperty } from "./data.ts";
 import { CATALOG } from "./catalog.ts";
 import { Issue } from "./issue.ts";
 import { messageForm } from "./meta.ts";
@@ -20,7 +20,8 @@ export interface MessageResolver {
  */
 export function resolverOf(resolver: MessageResolver): (issue: Issue) => string {
   const resolve = inheritedProperty(withMethods(resolver, "a message resolver", "resolve"), "resolve") as MessageResolver["resolve"];
-  return (issue) => string(resolve.call(resolver, issue), "the sentence a message resolver writes");
+  const resolves = boundTo(resolve, resolver);
+  return (issue) => string(resolves(issue), "the sentence a message resolver writes");
 }
 
 /** The message key of an issue for text that is not JSON, which the specification leaves outside its input model. */
@@ -189,7 +190,7 @@ const PLACEHOLDER = /\{([A-Za-z_][A-Za-z0-9_.-]*)\}/g;
 /** `template` with each `{name}` replaced by the message form of the entry `name`, or left as written where there is none. */
 function fill(template: string, meta: Readonly<Record<string, unknown>>): string {
   return template.replace(PLACEHOLDER, (written, name: string) =>
-    Object.prototype.hasOwnProperty.call(meta, name) ? messageForm(meta[name]) : written,
+    Object.hasOwn(meta, name) ? messageForm(meta[name]) : written,
   );
 }
 
