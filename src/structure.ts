@@ -1,6 +1,7 @@
 // The decoders that build structure: lists, maps, objects and their fields, and the choices
 // between decoders.
 
+import { message as givenMessage, text, texts } from "./arguments.ts";
 import { Chain, Decoder, type Run, decoder } from "./decoder.ts";
 import { elementsOf, isObject, kindOf, memberOf, membersOf } from "./input.ts";
 import { Issue, Issues, type Result, failed, ok } from "./issue.ts";
@@ -226,7 +227,7 @@ export class Field<T> {
   readonly name: string | undefined;
 
   constructor(name: string | undefined, run: Run<T>) {
-    this.name = name;
+    this.name = name === undefined ? undefined : text(name, "a field name");
     this.#run = run;
   }
 
@@ -341,7 +342,7 @@ export function object<const F extends readonly Field<unknown>[]>(...fields: F):
  * accepted.
  */
 export function strict<T>(inner: Decoder<T>, known: readonly string[]): Decoder<T> {
-  const knownNames = new Set(known);
+  const knownNames = new Set(texts(known, "a known field"));
   return decoder((input, path) => {
     const read = inner.decodeAt(input, path);
     if (!isObject(input)) {
@@ -380,7 +381,7 @@ export interface ReadWith {
  */
 export function enumOf<const S extends readonly string[]>(symbols: S, options: ReadWith = {}): Decoder<S[number]> {
   const byFolded = new Map<string, S[number]>();
-  for (const symbol of symbols) {
+  for (const symbol of texts(symbols, "a symbol") as S[number][]) {
     const folded = asciiLower(symbol);
     if (byFolded.has(folded)) {
       throw new RangeError(`${symbol} is the same symbol as ${byFolded.get(folded)} with A-Z read as a-z`);
@@ -398,6 +399,7 @@ export function enumOf<const S extends readonly string[]>(symbols: S, options: R
 
 /** A decoder of the string `expected`, read with `options.string`; anything else gives `invalid_format.literal`. */
 export function literal<const L extends string>(expected: L, options: ReadWith = {}): Decoder<L> {
+  text(expected, "the literal");
   return chained(options.string ?? string(), options.message, (s) =>
     s === expected
       ? ok(expected)
@@ -406,7 +408,8 @@ export function literal<const L extends string>(expected: L, options: ReadWith =
 }
 
 /** `first`, then `f` of its value, the issues `f` gives at the decoder's path with `message` as their sentence where one is given. */
-function chained<S, T>(first: Decoder<S>, message: string | undefined, f: (value: S) => Result<T>): Decoder<T> {
+function chained<S, T>(first: Decoder<S>, given: string | undefined, f: (value: S) => Result<T>): Decoder<T> {
+  const message = givenMessage(given);
   return decoder((input, path) => {
     const read = first.decodeAt(input, path);
     if (read.issues !== undefined) {
@@ -428,6 +431,12 @@ function asciiLower(s: string): string {
 type Variants = Readonly<Record<string, Decoder<unknown>>>;
 type VariantValue<V extends Variants> = { [K in keyof V]: V[K] extends Decoder<infer T> ? T : never }[keyof V];
 
+/** `variants`, refused where one is named with what is not text, as its name is listed in an issue. */
+function named<V extends Variants>(variants: V): V {
+  texts(Object.keys(variants), "a variant name");
+  return variants;
+}
+
 function notAllowed(variants: Variants): Issue {
   return new Issue("not_allowed", { meta: { allowed: Object.keys(variants).sort(compareCodePoints) } });
 }
@@ -442,6 +451,7 @@ function variantFor(variants: Variants, tag: string): Decoder<unknown> | undefin
  * variants' names in code point order.
  */
 export function discriminate<const V extends Variants>(fieldName: string, variants: V): Decoder<VariantValue<V>> {
+  named(variants);
   const tag = field(fieldName, string());
   return decoder((input, path) => {
     const read = tag.readAt(input, path);
@@ -465,6 +475,8 @@ export function discriminateBy<const V extends Variants>(
   tag: Decoder<string>,
   variants: V,
 ): Decoder<VariantValue<V>> {
+  text(fieldName, "the tag field");
+  named(variants);
   return decoder((input, path) => {
     const read = tag.decodeAt(input, path);
     if (read.issues !== undefined) {

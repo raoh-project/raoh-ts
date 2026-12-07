@@ -15,6 +15,7 @@
 // is no such value it is held as its name. So everything that reads metadata — a message, the
 // JSON, a comparison — reads values of this model alone, and runs no code of the program's.
 
+import { text } from "./arguments.ts";
 import { Decimal } from "./decimal.ts";
 import { GETTER, elementAt, entriesOf, holds, isRecord, membersOfSet, nameOf, ownProperties } from "./data.ts";
 import { Float } from "./float.ts";
@@ -118,6 +119,9 @@ function admit(value: unknown, what: string, holders: readonly object[]): unknow
   if (kind === undefined) {
     throw new TypeError(`${what} is a ${nameOf(value)}, which an issue's metadata does not hold`);
   }
+  if (typeof value === "string") {
+    return text(value, what);
+  }
   if (kind !== "list" && kind !== "set" && kind !== "map" && kind !== "record") {
     return value;
   }
@@ -151,6 +155,7 @@ function admit(value: unknown, what: string, holders: readonly object[]): unknow
     default: {
       const out: Record<string, unknown> = {};
       for (const [name, each] of ownProperties(held)) {
+        text(name, `a member name of ${what}`);
         Object.defineProperty(out, name, {
           value: admit(readable(each, `${what} ${name}`), `${what} ${name}`, inner),
           enumerable: true,
@@ -160,6 +165,8 @@ function admit(value: unknown, what: string, holders: readonly object[]): unknow
     }
   }
 }
+
+const NO_TEXT = "string with an unpaired surrogate";
 
 function readable(value: unknown, what: string): unknown {
   if (value === GETTER) {
@@ -172,7 +179,9 @@ function readable(value: unknown, what: string): unknown {
  * `value`, a value a decoder gave, as metadata holds it: itself where it is a value of the model,
  * each part described in turn where it holds others, and otherwise its name in JavaScript's words
  * (`Date`, `function`), as a decoder names the kind of an input outside the model. A getter is
- * named `getter`, and a value held in itself, or deeper than 1000, by its name.
+ * named `getter`, and a value held in itself, or deeper than 1000, by its name. A string with an
+ * unpaired surrogate, and a record with a member name that has one, are named too: an issue holds
+ * only text.
  */
 export function described(value: unknown): unknown {
   return describe(value, []);
@@ -186,12 +195,18 @@ function describe(value: unknown, holders: readonly object[]): unknown {
   if (kind === undefined) {
     return nameOf(value);
   }
+  if (typeof value === "string") {
+    return value.isWellFormed() ? value : NO_TEXT;
+  }
   if (kind !== "list" && kind !== "set" && kind !== "map" && kind !== "record") {
     return value;
   }
   const held = value as object;
   if (holders.includes(held) || holders.length >= DEPTH) {
     return nameOf(held);
+  }
+  if (kind === "record" && ownProperties(held).some(([name]) => !name.isWellFormed())) {
+    return "Object with a member name that is no text";
   }
   const inner = [...holders, held];
   switch (kind) {

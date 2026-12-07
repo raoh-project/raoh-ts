@@ -3,6 +3,7 @@
 import { Decimal } from "./decimal.ts";
 import { Chain, type Run } from "./decoder.ts";
 import { Float, type Width, nearestFloat } from "./float.ts";
+import { text, texts } from "./arguments.ts";
 import { inWords } from "./data.ts";
 import { kindOf, lexemeOf } from "./input.ts";
 import { Issue, type Result, failed, ok } from "./issue.ts";
@@ -119,7 +120,7 @@ export class StringDecoder extends Chain<string> {
 
   /** Gives `not_allowed`, the allowed strings in code point order, where the string is none of them. */
   oneOf(allowed: readonly string[], message?: string): this {
-    distinct(allowed);
+    distinct(texts(allowed, "an allowed string"));
     const sorted = [...allowed].sort(compareValues);
     return this.check(
       (s) => (allowed.includes(s) ? undefined : new Issue("not_allowed", { meta: { allowed: sorted, actual: s } })),
@@ -129,16 +130,19 @@ export class StringDecoder extends Chain<string> {
 
   /** Gives `invalid_format.starts_with` unless the string starts with `prefix`. */
   startsWith(prefix: string, message?: string): this {
+    text(prefix, "the prefix");
     return this.#format((s) => s.startsWith(prefix), "starts_with", { prefix }, message);
   }
 
   /** Gives `invalid_format.ends_with` unless the string ends with `suffix`. */
   endsWith(suffix: string, message?: string): this {
+    text(suffix, "the suffix");
     return this.#format((s) => s.endsWith(suffix), "ends_with", { suffix }, message);
   }
 
   /** Gives `invalid_format.includes` unless the string includes `substring`. */
   includes(substring: string, message?: string): this {
+    text(substring, "the substring");
     return this.#format((s) => s.includes(substring), "includes", { substring }, message);
   }
 
@@ -267,7 +271,7 @@ export class StringDecoder extends Chain<string> {
    * limit of the language a `RangeError`, when the decoder is made.
    */
   pattern(regex: string, message?: string): this {
-    const read = readPattern(regex);
+    const read = readPattern(text(regex, "the pattern"));
     if ("refused" in read) {
       throw new SyntaxError(`${JSON.stringify(regex)} is no pattern: ${read.refused.why} at ${read.refused.from}`);
     }

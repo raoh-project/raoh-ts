@@ -130,9 +130,17 @@ An issue's metadata holds values of the value model — null, booleans, strings,
 lists, sets, maps and records of them. An issue holds a fixed copy, made when it is made, and
 refuses with a `TypeError` anything else: a function, a `Date`, an object with a getter or one
 whose class computes its `Symbol.toStringTag`, an instance of a class extending one of this
-library's, and a value that holds itself. What a decoder decoded and puts in an issue, as
-`unique()` puts the duplicates, is held as it is where it is such a value, and by its name
-(`Date`) where it is not, since a function given to the decoder may have made it anything.
+library's, a value that holds itself, and a string or a member name with an unpaired surrogate.
+What a decoder decoded and puts in an issue, as `unique()` puts the duplicates, is held as it is
+where it is such a value, and by its name (`Date`) where it is not, since a function given to the
+decoder may have made it anything.
+
+An issue holds only text, as JSON and every Raoh read it, and a JavaScript string can hold an
+unpaired surrogate. So whatever a caller configures that an issue may come to say — a field name,
+a symbol, a literal, a variant name, an allowed string, a prefix, a pattern, a message, a path
+segment, a template — is refused with a `TypeError` where it is given, not where an input first
+makes an issue of it. A name the program gave a class is used to name a value only where it is
+text, and otherwise the value is named `Object`.
 
 Reading a value runs none of the program's code. A decoder, an issue, a message and the JSON read
 an object by its own properties that hold values, an array by its indexes, a `Map` and a `Set` by

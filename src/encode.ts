@@ -1,5 +1,7 @@
 // Encoders: writing a value as JSON.
 
+import { text } from "./arguments.ts";
+
 /** A value JSON can carry. */
 export type Json = null | boolean | number | string | readonly Json[] | { readonly [member: string]: Json };
 
@@ -21,7 +23,7 @@ export interface Property<T> {
 
 /** A member `name` holding what `encoder` writes of what `getter` reads of the value. */
 export function property<T, P>(name: string, getter: (value: T) => P, encoder: Encoder<P>): Property<T> {
-  return { name, write: (value) => encoder.encode(getter(value)) };
+  return { name: text(name, "a property name"), write: (value) => encoder.encode(getter(value)) };
 }
 
 /**
@@ -35,7 +37,7 @@ export function propertyWithDefault<T, P>(
   fallback: P,
 ): Property<T> {
   return {
-    name,
+    name: text(name, "a property name"),
     write: (value) => {
       const read = getter(value);
       return encoder.encode(read === null || read === undefined ? fallback : read);

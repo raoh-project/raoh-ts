@@ -1,5 +1,6 @@
 // Writing an issue's message in a person's language.
 
+import { text } from "./arguments.ts";
 import { CATALOG } from "./catalog.ts";
 import type { Issue } from "./issue.ts";
 import { messageForm } from "./meta.ts";
@@ -35,6 +36,10 @@ export class Messages implements MessageResolver {
     parent: Messages | undefined,
     fallback: ((issue: Issue) => string) | undefined = undefined,
   ) {
+    // A template is an issue's sentence: what is no text is refused where the catalogue is made.
+    for (const [key, template] of templates) {
+      text(template, `the template of ${text(key, "a message key")}`);
+    }
     this.#templates = templates;
     this.#parent = parent;
     this.#fallback = fallback;

@@ -601,6 +601,55 @@ test("refuses metadata that holds itself when the issue is made, whatever holds 
   assert.deepEqual(new Issue("custom", { meta: { both: [shared, shared] } }).meta.both, [[1], [1]]);
 });
 
+test("describes what a decoder gave only in text, whatever names the program gave it", () => {
+  // A class's name is the program's, and a JavaScript string can hold an unpaired surrogate,
+  // which no issue can: the decoder still refuses with an issue, and the issue is written as JSON
+  // that reads back.
+  class Point {}
+  Object.defineProperty(Point, "name", { value: "P\ud800" });
+  // Its tag keeps it from being read as a record.
+  Object.defineProperty(Point.prototype, Symbol.toStringTag, { value: "Point" });
+  const point = new Point();
+  const record: Record<string, unknown> = {};
+  Object.defineProperty(record, "\udc00", { value: 1, enumerable: true });
+  const cases: [unknown, unknown][] = [
+    [point, "Object"],
+    ["a\ud800", "string with an unpaired surrogate"],
+    [record, "Object with a member name that is no text"],
+  ];
+  for (const [given, named] of cases) {
+    const read = list(int().map(() => given)).unique().decode([1, 2]);
+    assert.deepEqual(read.issues?.list[0]?.meta.duplicates, [named]);
+    const written = JSON.stringify(read.issues);
+    assert.ok(written.isWellFormed() && !/\\ud[89a-f]/i.test(written), written);
+    assert.doesNotThrow(() => parse(written));
+  }
+});
+
+test("refuses, where it is given, a string no issue can hold", () => {
+  const lone = "\ud800";
+  const refused: [string, () => unknown][] = [
+    ["an issue's code", () => new Issue(lone)],
+    ["an issue's message", () => new Issue("custom", { message: lone })],
+    ["metadata", () => new Issue("custom", { meta: { value: [lone] } })],
+    ["a metadata member name", () => new Issue("custom", { meta: { [lone]: 1 } })],
+    ["a field name", () => field(lone, int())],
+    ["a symbol", () => enumOf(["a", lone])],
+    ["the literal", () => literal(lone)],
+    ["a variant name", () => discriminate("kind", { [lone]: int() })],
+    ["an allowed string", () => string().oneOf([lone])],
+    ["the prefix", () => string().startsWith(lone)],
+    ["the pattern", () => string().pattern(lone)],
+    ["a message", () => string().nonBlank(lone)],
+    ["a message of a choice", () => literal("a", { message: lone })],
+    ["a path segment", () => Path.of(lone)],
+    ["a template", () => Messages.empty().withOverrides({ required: lone })],
+  ];
+  for (const [what, make] of refused) {
+    assert.throws(make, TypeError, what);
+  }
+});
+
 test("refuses, when it is made, a value its type does not hold", () => {
   assert.throws(() => new Float(1, 16 as never), RangeError);
   assert.throws(() => new Decimal(1 as never, 0), TypeError);

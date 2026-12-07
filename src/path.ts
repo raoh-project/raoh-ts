@@ -1,6 +1,7 @@
 // Where in the input an issue is.
 
 import { ofThisCopy, tagged } from "./copy.ts";
+import { text } from "./arguments.ts";
 import { inWords } from "./data.ts";
 
 /**
@@ -71,12 +72,16 @@ export class Path {
    *
    * @throws {RangeError} for a number that is not an index: negative, fractional, or beyond
    *   the integers a JavaScript number holds exactly
+   * @throws {TypeError} for a segment that is neither a number nor text
    */
   child(segment: string | number): Path {
-    if (typeof segment === "number" && !(Number.isSafeInteger(segment) && segment >= 0)) {
-      throw new RangeError(`${segment} is not an array index`);
+    if (typeof segment === "number") {
+      if (!(Number.isSafeInteger(segment) && segment >= 0)) {
+        throw new RangeError(`${segment} is not an array index`);
+      }
+      return new Path(this, String(segment));
     }
-    return new Path(this, String(segment));
+    return new Path(this, text(segment, "a path segment"));
   }
 
   /** `relative`, read as starting where this path ends. */

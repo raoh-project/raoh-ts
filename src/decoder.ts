@@ -1,5 +1,6 @@
 // A value that describes how to read an input, and the ways decoders compose.
 
+import { message as givenMessage } from "./arguments.ts";
 import { parse } from "./input.ts";
 import { Issue, Issues, type Result, failed, ok } from "./issue.ts";
 import { INVALID_FORMAT_JSON } from "./messages.ts";
@@ -152,7 +153,8 @@ export class Chain<T> extends Decoder<T> {
    * How this decoder reads, then what `f` makes of its value: the issues it gives at this
    * decoder's path, each with `message` as its sentence where one is given.
    */
-  protected convert<U>(f: (value: T) => Result<U>, message?: string): Run<U> {
+  protected convert<U>(f: (value: T) => Result<U>, given?: string): Run<U> {
+    const message = givenMessage(given);
     return (input, path) => {
       const read = this.decodeAt(input, path);
       if (read.issues !== undefined) {

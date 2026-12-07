@@ -115,7 +115,7 @@ export function inWords(value: unknown): string {
 /**
  * What `value` is, in JavaScript's words, for saying what was found where a value of the model was
  * to be: its type where it is no object, and otherwise the name of its class, read as it is held
- * (`Date`, `Point`), or `Object` where that is not held as a value.
+ * (`Date`, `Point`), or `Object` where that is not held as a value or is no text.
  */
 export function nameOf(value: unknown): string {
   if (value === null) {
@@ -130,5 +130,6 @@ export function nameOf(value: unknown): string {
   }
   const type = ownProperty(prototype, "constructor");
   const name = typeof type === "function" ? ownProperty(type, "name") : undefined;
-  return typeof name === "string" && name !== "" ? name : "Object";
+  // The name is the program's: it is used only where it is text, which an issue holds.
+  return typeof name === "string" && name !== "" && name.isWellFormed() ? name : "Object";
 }

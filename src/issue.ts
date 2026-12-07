@@ -4,6 +4,7 @@ import { type MessageResolver, Messages } from "./messages.ts";
 import { Path } from "./path.ts";
 import { type IssueWire, issueWire } from "./wire.ts";
 import { ofThisCopy, tagged } from "./copy.ts";
+import { text } from "./arguments.ts";
 import { inWords } from "./data.ts";
 import { admitted } from "./metadata.ts";
 
@@ -40,15 +41,10 @@ export class Issue {
   readonly givenMessage: string | undefined;
 
   constructor(code: string, init: IssueInit = {}) {
-    for (const [name, text] of [["code", code], ["messageKey", init.messageKey ?? code], ["message", init.message ?? ""]]) {
-      if (typeof text !== "string") {
-        throw new TypeError(`an issue's ${name} is a string, not ${inWords(text)}`);
-      }
-    }
-    this.code = code;
-    this.messageKey = init.messageKey ?? code;
+    this.code = text(code, "an issue's code");
+    this.messageKey = text(init.messageKey ?? code, "an issue's message key");
     this.meta = admitted(init.meta ?? {});
-    this.givenMessage = init.message;
+    this.givenMessage = init.message === undefined ? undefined : text(init.message, "an issue's message");
     this.path = init.path === undefined
       ? Path.ROOT
       : ofThisCopy(init.path, Path, "Path")
