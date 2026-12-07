@@ -39,13 +39,25 @@ const DEPTH = 1000;
  * does not rely on.
  */
 export function same(a: unknown, b: unknown): boolean {
-  return new Comparison().same(a, b);
+  return comparisonUnderWay().same(a, b);
 }
 
 /** Whether `value` occurs in `values`, compared as {@link same} compares them. */
 export function includesSame(values: readonly unknown[], value: unknown): boolean {
-  const comparison = new Comparison();
+  const comparison = comparisonUnderWay();
   return values.some((each) => comparison.same(each, value));
+}
+
+/** The comparison answering a question now, while it asks an `equals` of the program's. */
+let underWay: Comparison | undefined;
+
+/**
+ * The comparison to answer a question with: the one under way where an `equals` it asks asks
+ * {@link same} in turn, as an `equals` that compares its parts does, so that its question is part
+ * of the one under way and the pairs it reaches are compared once; a new one otherwise.
+ */
+export function comparisonUnderWay(): Comparison {
+  return underWay ?? new Comparison();
 }
 
 declare const COMPARAND: unique symbol;
@@ -66,7 +78,7 @@ export type Comparand = { readonly [COMPARAND]: true };
  * holding itself is compared as itself alone even after it no longer does.
  */
 export function comparand(value: unknown): Comparand {
-  return new Comparison().comparand(value) as Comparand;
+  return comparisonUnderWay().comparand(value) as Comparand;
 }
 
 /**
@@ -83,11 +95,15 @@ export class Comparison {
   /** The height of each list, set, map and record read: `OUTSIDE` for one outside the model. */
   readonly #heights = new Map<object, number>();
   /**
-   * Whether each pair of lists, sets, maps and records of the model compared within the question
-   * {@link same} is answering is the same, whichever the answer: a value held in many places is
-   * compared with another once within it, however many times the question reaches the pair.
+   * Whether each pair compared within the question {@link same} is answering is the same, whichever
+   * the answer: two lists, sets, maps or records of the model, and two values outside it, which an
+   * `equals` answers the same for as long as they do not change. A value held in many places is
+   * compared with another once within the question, however many times it reaches the pair. A value
+   * a comparand keeps is paired as the comparand's, since it is compared by the rule kept with it.
    */
-  readonly #compared = new Map<object, Map<object, boolean>>();
+  readonly #compared = new Map<unknown, Map<unknown, boolean>>();
+  /** Whether a question is being answered, which a `same` asked by an `equals` it asks is part of. */
+  #asking = false;
   /** The members of each set compared, each counted once. */
   readonly #members = new Map<object, readonly unknown[]>();
   /** What {@link comparand} made of each value. */
@@ -99,11 +115,30 @@ export class Comparison {
    * one another keeps no answer for each pair of them.
    */
   same(a: unknown, b: unknown): boolean {
+    if (this.#asking) {
+      return this.#same(a, b);
+    }
+    const outer = underWay;
+    this.#asking = true;
+    underWay = this;
     try {
       return this.#same(a, b);
     } finally {
+      this.#asking = false;
+      underWay = outer;
       this.#compared.clear();
     }
+  }
+
+  /** Whether `a`, compared by `rule`, is the same as `b`, a value outside the model, asked once a pair. */
+  #outside(key: unknown, a: unknown, rule: Rule, b: unknown): boolean {
+    const known = this.#compared.get(key)?.get(b);
+    if (known !== undefined) {
+      return known;
+    }
+    const found = sameOutside(a, rule, b);
+    this.#remember(key, b, found);
+    return found;
   }
 
   #same(a: unknown, b: unknown): boolean {
@@ -114,12 +149,12 @@ export class Comparison {
     if (kept !== undefined) {
       const given = kept === a ? b : a;
       const other = Kept.of(given)?.value ?? given;
-      return Object.is(kept.value, other) || (this.#kind(other) === undefined && sameOutside(kept.value, kept.rule, other));
+      return Object.is(kept.value, other) || (this.#kind(other) === undefined && this.#outside(kept, kept.value, kept.rule, other));
     }
     const kind = this.#kind(a);
     const other = this.#kind(b);
     if (kind === undefined || other === undefined) {
-      return kind === undefined && other === undefined && sameOutside(a, ruleOf(a), b);
+      return kind === undefined && other === undefined && this.#outside(a, a, ruleOf(a), b);
     }
     if (kind !== other && !(isMembers(kind) && isMembers(other))) {
       return false;
@@ -211,7 +246,7 @@ export class Comparison {
     return found;
   }
 
-  #remember(a: object, b: object, found: boolean): void {
+  #remember(a: unknown, b: unknown, found: boolean): void {
     let known = this.#compared.get(a);
     if (known === undefined) {
       known = new Map();

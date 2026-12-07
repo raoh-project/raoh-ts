@@ -1,7 +1,7 @@
 // A set of values compared as the value model compares them.
 
 import { elements } from "./arguments.ts";
-import { Comparison, includesSame, keyOf, same } from "./meta.ts";
+import { comparisonUnderWay, includesSame, keyOf, same } from "./meta.ts";
 import { madeHere, ofThisCopy, privately, tagged, token } from "./copy.ts";
 
 /** Reads the members a `ValueSet` holds; the class hands it over in its static block. */
@@ -32,7 +32,7 @@ export class ValueSet<E> implements Iterable<E> {
   static of<E>(values: Iterable<E>): ValueSet<E> {
     const members: E[] = [];
     const keys = new Set<string>();
-    const comparison = new Comparison();
+    const comparison = comparisonUnderWay();
     for (const value of (Array.isArray(values) ? elements(values, "the values") : values) as Iterable<E>) {
       const key = keyOf(value);
       if (key !== undefined) {

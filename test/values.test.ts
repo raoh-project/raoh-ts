@@ -13,6 +13,7 @@ import {
   JsonNumber,
   ListDecoder,
   LocalDate,
+  lazy,
   Messages,
   Path,
   ValueSet,
@@ -231,6 +232,29 @@ test("asks the program what its own values mean, and only that", () => {
     }
   }
   assert.equal(same(new Posing(), new Posing()), false);
+
+  // An equals that compares its parts with same asks within the comparison under way, so values
+  // whose parts are shared are compared once a pair: 10 levels, each holding the one below directly
+  // and through a node of its own, so that each pair is reached from two equals.
+  let compared = 0;
+  class Node {
+    readonly kids: Node[];
+    constructor(kids: Node[]) {
+      this.kids = kids;
+    }
+    equals(other: unknown): boolean {
+      compared += 1;
+      return other instanceof Node && same(this.kids, other.kids);
+    }
+  }
+  let left = new Node([]);
+  let right = new Node([]);
+  for (let i = 0; i < 10; i += 1) {
+    left = new Node([left, new Node([left])]);
+    right = new Node([right, new Node([right])]);
+  }
+  assert.equal(same(left, right), true);
+  assert.equal(compared, 21);
 });
 
 test("reads a value of the library's only where its own constructor made it, and runs none of the program's code", () => {
@@ -521,7 +545,8 @@ test("compares a fixed value as the value it was fixed from", () => {
   warm.same(empty, []);
   assert.equal(warm.same(a, b), same(a, b));
   // What it found of a pair is kept for one question alone, so a run that compares many values with
-  // one another holds no answer for each pair once it is asked.
+  // one another holds no answer for each pair once it is asked. What else it keeps holds for values
+  // that do not change while it is used, which this does not ask.
   const left = { x: 1 };
   const right = { x: 2 };
   assert.equal(warm.same(left, right), false);
@@ -651,6 +676,60 @@ test("says the value a list decoder gave as its check reads it, each part once",
   }
   const counted = new Counted((input) => ok(input as number[]), int());
   assert.equal(list(counted).contains([1, 2]).decode([]).issues?.list[0]?.meta.expected, 2);
+  // One that says them with what this class says, through super, alone, held and held nullable.
+  class Itemized extends ListDecoder<number> {
+    override metaValue(value: number[]): unknown {
+      return { items: super.metaValue(value) };
+    }
+  }
+  const itemized = new Itemized((input) => ok(input as number[]), int());
+  assert.deepEqual(itemized.metaValue([1, 2]), { items: [1, 2] });
+  assert.deepEqual(list(itemized).contains([1, 2]).decode([]).issues?.list[0]?.meta.expected, { items: [1, 2] });
+  assert.deepEqual(list(itemized.nullable()).contains([1]).decode([]).issues?.list[0]?.meta.expected, { items: [1] });
+  // Through a lazy decoder, super stays within the saying, and so within its bound of depth.
+  class Through extends ListDecoder<unknown> {
+    override metaValue(value: unknown[]): unknown {
+      return super.metaValue(value);
+    }
+  }
+  const through: Through = new Through((input) => ok(input as unknown[]), lazy(() => through));
+  assert.ok(Array.isArray(through.metaValue(nested(5000, []) as unknown[])));
+
+  // A list held in many places is asked once whether it has a hole: a proxy counts the asking.
+  let asked = 0;
+  const wide = new Proxy([1, 2], {
+    ownKeys: (target) => {
+      asked += 1;
+      return Reflect.ownKeys(target);
+    },
+  });
+  list(list(int())).metaValue([wide, wide, wide]);
+  assert.equal(asked, 1);
+
+  // A list said once is said so again wherever no lazy decoder below it stops, and afresh where
+  // one does: the list 994 levels deep is said whole 3 levels down and cut 10 levels down, in
+  // either order.
+  const tree: ListDecoder<unknown> = list(lazy(() => tree));
+  const deepShared = nested(994, []);
+  const saidLevels = (said: unknown, input: unknown): number => {
+    let levels = 0;
+    for (let s = said, i = input; Array.isArray(s) && s !== i && s.length > 0; s = s[0], i = (i as unknown[])[0]) {
+      levels += 1;
+    }
+    return levels;
+  };
+  const near = nested(2, deepShared);
+  const far = nested(9, deepShared);
+  for (const [sides, levels] of [
+    [[near, far], [996, 1000]],
+    [[far, near], [1000, 996]],
+  ] as const) {
+    const said = tree.metaValue([...sides]) as unknown[];
+    assert.deepEqual(
+      said.map((side, i) => saidLevels(side, sides[i])),
+      levels,
+    );
+  }
 
   // A list held in 40 places one within another is said once for each level.
   let shared: unknown = 0;

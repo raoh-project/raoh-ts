@@ -32,32 +32,127 @@ export function readerOf<T>(decoder: Decoder<T>): Run<T> {
 }
 
 /**
- * One {@link Decoder.metaValue} of a value made of others. `depth` is how many {@link lazy}
- * decoders it is within now. `said` is what it made so far of each value, by the decoder that made
- * it and the depth it was made at: a value held in many places is made once for each decoder that
- * says it, as two decoders may say one value two ways, a float32 and a float64, and once for each
- * depth, since a lazy decoder says nothing below the bound of depth.
+ * What a decoder made of a list it said: `said`, and `below`, how many lazy decoders deep under the
+ * list the saying went. Made where no lazy decoder stopped, it holds wherever the list is no deeper
+ * than the bound less `below`, since nothing in it depends on its depth.
  */
-export interface MetaReading {
-  readonly said: Map<object, Map<Decoder<unknown>, Map<number, unknown>>>;
-  depth: number;
+interface Said {
+  readonly said: unknown;
+  readonly below: number;
 }
 
 /**
- * What `decoder` says of `value` within `reading`: a decoder of another copy of the library, which
- * knows no reading of this one's, says it with its `metaValue`.
+ * The saying under way: one {@link Decoder.metaValue} called from outside any other, and every
+ * `metaValue` it reaches, through whatever classes and overrides, `super` included. It is held here
+ * and not handed from call to call, since a `metaValue` of the program's passes nothing on, and one
+ * saying is what lets a value held in many places be said once and a lazy decoder know how deep it
+ * is.
  */
-export function saidWithin<T>(decoder: Decoder<T>, value: T, reading: MetaReading): unknown {
-  return decoder instanceof Decoder ? decoder[metaWithin](value, reading) : (decoder as Decoder<T>).metaValue(value);
+export interface MetaReading {
+  /** What each decoder said of each list where no lazy decoder stopped. */
+  readonly said: Map<object, Map<Decoder<unknown>, Said>>;
+  /** What each decoder said of each list where one did, by the depth it was said at. */
+  readonly stopped: Map<object, Map<Decoder<unknown>, Map<number, unknown>>>;
+  /** Whether each list read has a hole, asked once however many places hold it. */
+  readonly holes: Map<object, boolean>;
+  /** How many lazy decoders the saying is within now. */
+  depth: number;
+  /** The deepest the saying went, past the bound where a lazy decoder stopped. */
+  reached: number;
 }
 
-/** A reading no decoder has said anything in yet. */
-export function newReading(): MetaReading {
-  return { said: new Map(), depth: 0 };
+let reading: MetaReading | undefined;
+
+/**
+ * The saying under way, and whether this call began it, in which case the caller ends it with
+ * {@link endSaying} when it is done, thrown out of included. A `metaValue` within a lazy decoder
+ * is called once a level, so it begins and ends a saying without a function of its own between it
+ * and the next level's.
+ */
+export function beginSaying(): { readonly now: MetaReading; readonly began: boolean } {
+  if (reading !== undefined) {
+    return { now: reading, began: false };
+  }
+  reading = { said: new Map(), stopped: new Map(), holes: new Map(), depth: 0, reached: 0 };
+  return { now: reading, began: true };
 }
 
-/** The method a decoder says a value with within a {@link MetaReading}; this library's alone. */
-export const metaWithin: unique symbol = Symbol("metaValue within a reading");
+/** Ends the saying {@link beginSaying} began. */
+export function endSaying(): void {
+  reading = undefined;
+}
+
+/**
+ * What `say` gives within the saying under way, or within a new one that ends when `say` does, where
+ * none is: so values said one after another, as an issue lists them, are one saying.
+ */
+export function inOneSaying<R>(say: () => R): R {
+  const { began } = beginSaying();
+  try {
+    return say();
+  } finally {
+    if (began) {
+      endSaying();
+    }
+  }
+}
+
+/** What `decoder`, a list decoder, says of `list` in `now` at its depth, if it has said it. */
+export function saidBefore(now: MetaReading, decoder: Decoder<unknown>, list: object): { readonly said: unknown } | undefined {
+  const kept = now.said.get(list)?.get(decoder);
+  if (kept !== undefined && now.depth + kept.below <= DEPTH) {
+    now.reached = Math.max(now.reached, now.depth + kept.below);
+    return kept;
+  }
+  const stopped = now.stopped.get(list)?.get(decoder);
+  if (stopped?.has(now.depth) === true) {
+    now.reached = DEPTH + 1;
+    return { said: stopped.get(now.depth) };
+  }
+  return undefined;
+}
+
+/**
+ * Begins saying a list in `now`: what {@link keepSaid} is handed back once the list is said, so that
+ * what is kept is said once for every depth at which a lazy decoder below stops, and once for all
+ * the others.
+ */
+export function startSaid(now: MetaReading): number {
+  const outer = now.reached;
+  now.reached = now.depth;
+  return outer;
+}
+
+/** Keeps what `decoder` said of `list` in `now`, for each place `list` is held again. */
+export function keepSaid(now: MetaReading, decoder: Decoder<unknown>, list: object, said: unknown, outer: number): unknown {
+  const reached = now.reached;
+  now.reached = Math.max(outer, reached);
+  keep(now, decoder, list, said, reached);
+  return said;
+}
+
+function keep(now: MetaReading, decoder: Decoder<unknown>, list: object, said: unknown, reached: number): void {
+  if (reached <= DEPTH) {
+    let byDecoder = now.said.get(list);
+    if (byDecoder === undefined) {
+      byDecoder = new Map();
+      now.said.set(list, byDecoder);
+    }
+    byDecoder.set(decoder, { said, below: reached - now.depth });
+    return;
+  }
+  let byDecoder = now.stopped.get(list);
+  if (byDecoder === undefined) {
+    byDecoder = new Map();
+    now.stopped.set(list, byDecoder);
+  }
+  let byDepth = byDecoder.get(decoder);
+  if (byDepth === undefined) {
+    byDepth = new Map();
+    byDecoder.set(decoder, byDepth);
+  }
+  byDepth.set(now.depth, said);
+}
 
 /**
  * Reads a value of the input model into a `T`, or says everything that kept it from being one.
@@ -78,14 +173,6 @@ export abstract class Decoder<T> {
    */
   metaValue(value: T): unknown {
     return described(value);
-  }
-
-  /**
-   * {@link metaValue} within `reading`, where a decoder of this library that holds others says a
-   * value made of others: what this decoder says is what its `metaValue` says.
-   */
-  [metaWithin](value: T, _reading: MetaReading): unknown {
-    return this.metaValue(value);
   }
 
   /** Reads `input` as the whole of what is being decoded. */
@@ -257,10 +344,6 @@ class Around<T> extends Decoder<T> {
   metaValue(value: T): unknown {
     return value === null || value === undefined ? value : this.#inner.metaValue(value);
   }
-
-  [metaWithin](value: T, reading: MetaReading): unknown {
-    return value === null || value === undefined ? value : saidWithin(this.#inner, value, reading);
-  }
 }
 
 /**
@@ -322,21 +405,28 @@ class Lazy<T> extends Decoder<T> {
     }
   }
 
+  /**
+   * What the decoder `make` gave says of `value`, as deep as decoding reads and no deeper: below
+   * that the value is given as it is, and the issue names it.
+   */
   metaValue(value: T): unknown {
-    return this[metaWithin](value, newReading());
-  }
-
-  [metaWithin](value: T, reading: MetaReading): unknown {
-    // As deep as decoding reads, and no deeper: below that the value is given as it is, and the
-    // issue names it.
-    if (reading.depth >= DEPTH) {
+    const { now, began } = beginSaying();
+    if (now.depth >= DEPTH) {
+      now.reached = DEPTH + 1;
+      if (began) {
+        endSaying();
+      }
       return value;
     }
-    reading.depth += 1;
+    now.depth += 1;
+    now.reached = Math.max(now.reached, now.depth);
     try {
-      return saidWithin(this.#target(), value, reading);
+      return this.#target().metaValue(value);
     } finally {
-      reading.depth -= 1;
+      now.depth -= 1;
+      if (began) {
+        endSaying();
+      }
     }
   }
 }

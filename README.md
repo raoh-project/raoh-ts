@@ -192,17 +192,22 @@ An element, option or member that is a getter, and an array that is no array, ar
 `TypeError` where they are given. `ValueSet.of` reads an iterable that is no array by its iterator,
 which is what it takes. A list decoder's `metaValue` reads each list by its indexes too, so what an
 issue says of a required element is what was compared, and a list held in many places is said once
-for each decoder that says it. A `Proxy` is what JavaScript leaves no way around: it is read
-through its traps.
+for each decoder that says it. One `metaValue` called from outside any other is one saying, which
+every `metaValue` it reaches is part of: a class of the program's that extends a list decoder and
+calls `super.metaValue`, and the decoders within a `lazy` one, so that what is shared is said once
+and a lazy decoder says no deeper than it reads. A `Proxy` is what JavaScript leaves no way around:
+it is read through its traps.
 
 Comparing is another question: what the program's values mean is the program's to say. `same`,
 and so `unique`, `contains`, `containsAll` and `ValueSet`, compares two values of the model as the
 model does, a set by its members each counted once and a map by its members in any order, and a
 value outside it by the `equals` its class has, or as itself alone where it has none; a getter
 named `equals` is no such method, and is not run. Within one comparison two values compared once
-are not compared again, whatever the answer, so values that share their parts are compared in time
-that grows with the parts, not with the places they are held; the answer for a pair is kept for
-that comparison alone, so `unique` over many values keeps no answer for each pair of them. A list,
+are not compared again, whatever the answer, an `equals` asked once a pair; an `equals` that
+compares its parts with `same` asks within the comparison under way. So values that share their
+parts are compared in time that grows with the parts, not with the places they are held. The
+answer for a pair is kept for that comparison alone, so `unique` over many values keeps no answer
+for each pair of them. A list,
 set, map or record that holds itself or nests deeper than 1000 is outside the model, so a
 comparison always ends. Whether a value is in the model is told from the whole of what it holds,
 read once, so it does not depend on what was compared before it. A value that carries the name of one of this library's classes and that

@@ -2,11 +2,23 @@
 // between decoders.
 
 import { elements as arrayElements, message as givenMessage, option, text, texts } from "./arguments.ts";
-import { Chain, Decoder, type MetaReading, type Run, decoder, metaWithin, newReading, readerOf, saidWithin } from "./decoder.ts";
+import {
+  Chain,
+  Decoder,
+  type Run,
+  beginSaying,
+  decoder,
+  endSaying,
+  inOneSaying,
+  keepSaid,
+  readerOf,
+  saidBefore,
+  startSaid,
+} from "./decoder.ts";
 import { elementsOf, isObject, kindOf, memberOf, membersOf } from "./input.ts";
 import { type Failed, Issue, Issues, type Result, failed, ok } from "./issue.ts";
 import { GETTER, elementAt, hasHole, ownProperties } from "./data.ts";
-import { type Comparand, Comparison, comparand, compareCodePoints, includesSame, keyOf } from "./meta.ts";
+import { type Comparand, comparand, compareCodePoints, comparisonUnderWay, includesSame, keyOf } from "./meta.ts";
 import { described, describedMeta } from "./metadata.ts";
 import type { Path } from "./path.ts";
 import { string } from "./scalars.ts";
@@ -67,44 +79,41 @@ export class ListDecoder<E> extends Chain<E[]> {
    * is, for the issue to name.
    */
   metaValue(value: E[]): unknown {
-    return this[metaWithin](value, newReading());
-  }
-
-  [metaWithin](value: E[], reading: MetaReading): unknown {
-    // A class that extends this one and says its values its own way is asked as it says them.
-    if (this.metaValue !== ListDecoder.prototype.metaValue) {
-      return this.metaValue(value);
-    }
-    if (!Array.isArray(value) || hasHole(value)) {
+    if (!Array.isArray(value)) {
       return value;
     }
-    // What is said of a list depends on the list, the decoder and how many lazy decoders deep it
-    // is, below which a lazy decoder gives a value as it is; a list that holds itself is said as
-    // deep as that, and is named there.
-    let byDecoder = reading.said.get(value);
-    if (byDecoder === undefined) {
-      byDecoder = new Map();
-      reading.said.set(value, byDecoder);
-    }
-    let byDepth = byDecoder.get(this);
-    if (byDepth === undefined) {
-      byDepth = new Map();
-      byDecoder.set(this, byDepth);
-    }
-    if (byDepth.has(reading.depth)) {
-      return byDepth.get(reading.depth);
-    }
-    const said: unknown[] = [];
-    for (let i = 0; i < value.length; i += 1) {
-      const element = elementAt(value, i);
-      if (element === GETTER) {
-        byDepth.set(reading.depth, value);
-        return value;
+    // Every list a saying reaches is said in it, through the element decoder's own metaValue, so a
+    // class of the program's that says its values its own way, and calls this one with super, is
+    // within the same saying.
+    const { now, began } = beginSaying();
+    try {
+      const before = saidBefore(now, this, value);
+      if (before !== undefined) {
+        return before.said;
       }
-      said.push(saidWithin(this.#element, element as E, reading));
+      const outer = startSaid(now);
+      let hole = now.holes.get(value);
+      if (hole === undefined) {
+        hole = hasHole(value);
+        now.holes.set(value, hole);
+      }
+      if (hole) {
+        return keepSaid(now, this, value, value, outer);
+      }
+      const said: unknown[] = [];
+      for (let i = 0; i < value.length; i += 1) {
+        const element = elementAt(value, i);
+        if (element === GETTER) {
+          return keepSaid(now, this, value, value, outer);
+        }
+        said.push(this.#element.metaValue(element as E));
+      }
+      return keepSaid(now, this, value, said, outer);
+    } finally {
+      if (began) {
+        endSaying();
+      }
     }
-    byDepth.set(reading.depth, said);
-    return said;
   }
 
   /** Gives `too_small.nonempty` where there is no element. */
@@ -149,7 +158,7 @@ export class ListDecoder<E> extends Chain<E[]> {
     return this.check((list) => {
       const duplicates = duplicatesIn(list);
       return duplicates.length > 0
-        ? new Issue("duplicate_element", { meta: describedMeta({ duplicates: duplicates.map((d) => this.#element.metaValue(d)) }) })
+        ? new Issue("duplicate_element", { meta: describedMeta({ duplicates: inOneSaying(() => duplicates.map((d) => this.#element.metaValue(d))) }) })
         : undefined;
     }, message);
   }
@@ -173,14 +182,13 @@ export class ListDecoder<E> extends Chain<E[]> {
    * decoder is made, as {@link contains} fixes its one.
    */
   containsAll(elements: readonly E[], message?: string): this {
-    const required = arrayElements(elements, "the elements containsAll requires").map((element, i) =>
-      this.#required(element, `the element containsAll requires at ${i}`),
-    );
+    const given = arrayElements(elements, "the elements containsAll requires");
+    const required = inOneSaying(() => given.map((element, i) => this.#required(element, `the element containsAll requires at ${i}`)));
     if (required.length === 0) {
       throw new RangeError("containsAll takes at least one element");
     }
     return this.check((list) => {
-      const comparison = new Comparison();
+      const comparison = comparisonUnderWay();
       const missing = required.filter(({ compared }) => !list.some((each) => comparison.same(each, compared)));
       return missing.length > 0
         ? new Issue("missing_elements", {
@@ -217,7 +225,7 @@ function duplicatesIn<E>(list: readonly E[]): E[] {
   const seen: E[] = [];
   const seenKeys = new Set<string>();
   const reported = new Set<string>();
-  const comparison = new Comparison();
+  const comparison = comparisonUnderWay();
   const same = (a: unknown, b: unknown): boolean => comparison.same(a, b);
   const occurs = (values: readonly unknown[], value: unknown): boolean => values.some((each) => same(each, value));
   for (const element of list) {
