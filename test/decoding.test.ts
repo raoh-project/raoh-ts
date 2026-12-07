@@ -749,6 +749,29 @@ test("reads through lazy a value nested as deep as parse reads, and gives an iss
   assert.throws(() => loop.decode("x"), { name: "TypeError", message: /within itself/ });
   assert.equal(lazy(() => lazy(() => int())).decode(1).issues, undefined);
   assert.throws(() => lazy(1 as never), TypeError);
+  // The same input at another path of the same depth is read on, and stops at the bound.
+  const elsewhere: Decoder<unknown> = lazy(() => decoder((input, path) => elsewhere.decodeAt(input, Path.of(path.isRoot ? "a" : "b"))));
+  assert.equal(elsewhere.decode(1).issues?.list[0]?.messageKey, INVALID_FORMAT_DEPTH);
+
+  // A throw from the function keeps nothing, and the next use asks it again; a function that uses
+  // the decoder it is making is refused.
+  let asked = 0;
+  const once = lazy(() => {
+    asked += 1;
+    if (asked === 1) {
+      throw new RangeError("not yet");
+    }
+    return int();
+  });
+  assert.throws(() => once.decode(1), { name: "RangeError" });
+  assert.equal(once.decode(1).issues, undefined);
+  const unmade = lazy((): Decoder<number> => {
+    throw new RangeError("never");
+  });
+  assert.throws(() => unmade.decode(1), { name: "RangeError" });
+  assert.throws(() => unmade.decode(1), { name: "RangeError" });
+  const making: Decoder<number> = lazy(() => (making.decode(1), int()));
+  assert.throws(() => making.decode(1), { name: "TypeError", message: /it is making/ });
 
   // A decoder of the program's that reads each part with decode starts each at the root, and the
   // lazy decoder holding it still counts how deep the part is in the whole: 5000 levels give the

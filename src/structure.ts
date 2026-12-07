@@ -3,7 +3,21 @@
 
 import { elements as arrayElements, func, message as givenMessage, option, text, texts, withMethods } from "./arguments.ts";
 import { isExactly } from "./copy.ts";
-import { Around, Chain, Decoder, type Run, decoder, decoderOf, holeIn, inOneSaying, readerOf, sayHolder } from "./decoder.ts";
+import {
+  Around,
+  Chain,
+  Decoder,
+  type Run,
+  asTheProgram,
+  decoder,
+  decoderOf,
+  holeIn,
+  inOneSaying,
+  readerOf,
+  sayHolder,
+  sayerOf,
+  sayingOfTheLibrary,
+} from "./decoder.ts";
 import { elementsOf, isObject, kindOf, memberOf, membersOf } from "./input.ts";
 import { type Failed, Issue, Issues, type Result, failed, ok } from "./issue.ts";
 import { GETTER, eachEntryOf, elementAt, hasHole, inheritedProperty, isMap, isRecord, ownProperties } from "./data.ts";
@@ -50,10 +64,12 @@ interface Required {
 /** A decoder of lists, with the operations on lists. */
 export class ListDecoder<E> extends Chain<E[]> {
   readonly #element: Decoder<E>;
+  readonly #says: (value: unknown) => unknown;
 
   constructor(run: Run<E[]>, element: Decoder<E>) {
     super(run);
     this.#element = decoderOf(element, "the element decoder");
+    this.#says = sayerOf(element, "the element decoder");
   }
 
   /** A decoder of this class, with this element decoder, that reads as `run` does. */
@@ -82,7 +98,7 @@ export class ListDecoder<E> extends Chain<E[]> {
       if (element === GETTER) {
         return value;
       }
-      said.push(this.#element.metaValue(element as E));
+      said.push(this.#says(element));
     }
     return said;
   }
@@ -129,7 +145,7 @@ export class ListDecoder<E> extends Chain<E[]> {
     return this.check((list) => {
       const duplicates = duplicatesIn(list);
       return duplicates.length > 0
-        ? new Issue("duplicate_element", { meta: describedMeta({ duplicates: inOneSaying(() => duplicates.map((d) => this.#element.metaValue(d))) }) })
+        ? new Issue("duplicate_element", { meta: describedMeta({ duplicates: inOneSaying(() => duplicates.map((d) => this.#says(d))) }) })
         : undefined;
     }, message);
   }
@@ -181,7 +197,7 @@ export class ListDecoder<E> extends Chain<E[]> {
     if (element === GETTER) {
       throw new TypeError(`${what} is a getter, which is code and no element`);
     }
-    return { compared: comparand(element), expected: described(this.#element.metaValue(element as E)) };
+    return { compared: comparand(element), expected: described(this.#says(element)) };
   }
 
   /** A decoder giving the set of the elements, compared as the value model compares them. */
@@ -193,10 +209,12 @@ export class ListDecoder<E> extends Chain<E[]> {
 /** A decoder of sets, whose members an issue holds as the element decoder says them. */
 class SetDecoder<E> extends Chain<ValueSet<E>> {
   readonly #element: Decoder<E>;
+  readonly #says: (value: unknown) => unknown;
 
   constructor(run: Run<ValueSet<E>>, element: Decoder<E>) {
     super(run);
     this.#element = element;
+    this.#says = sayerOf(element, "the element decoder");
   }
 
   protected derive(run: Run<ValueSet<E>>): this {
@@ -214,8 +232,9 @@ class SetDecoder<E> extends Chain<ValueSet<E>> {
 
   #say(set: ValueSet<E>): unknown {
     const members = valueSetMembers(set) as readonly E[];
-    const said = members.map((member) => this.#element.metaValue(member));
-    const kept = ValueSet.of(said);
+    const said = members.map((member) => this.#says(member));
+    // Comparing what was said may ask an `equals` of the program's, which is given what was said.
+    const kept = asTheProgram(ValueSet.of, ValueSet, said) as ValueSet<unknown>;
     return kept.size === said.length ? kept : said;
   }
 }
@@ -268,6 +287,7 @@ export function list<E>(element: Decoder<E>): ListDecoder<E> {
 /** A decoder of maps, with the operations on maps. */
 export class DictDecoder<E> extends Chain<Map<string, E>> {
   readonly #value: Decoder<E> | undefined;
+  readonly #says: ((value: unknown) => unknown) | undefined;
 
   /**
    * A decoder reading as `run` does, whose maps an issue holds with each member's value as `value`
@@ -277,6 +297,7 @@ export class DictDecoder<E> extends Chain<Map<string, E>> {
   constructor(run: Run<Map<string, E>>, value?: Decoder<E>) {
     super(run);
     this.#value = value === undefined ? undefined : decoderOf(value, "the decoder of the values");
+    this.#says = value === undefined ? undefined : sayerOf(value, "the decoder of the values");
   }
 
   /** A decoder of this class, with this value decoder, that reads as `run` does. */
@@ -289,13 +310,14 @@ export class DictDecoder<E> extends Chain<Map<string, E>> {
    * `value` is no map, it is given as it is, for the issue to name.
    */
   metaValue(value: Map<string, E>): unknown {
-    return this.#value !== undefined && isMap(value) ? sayHolder(this, value, this.#say) : super.metaValue(value);
+    return this.#says !== undefined && isMap(value) ? sayHolder(this, value, this.#say) : super.metaValue(value);
   }
 
   #say(map: Map<string, E>): unknown {
+    const says = this.#says as (value: unknown) => unknown;
     const said = new Map<string, unknown>();
     for (const [name, member] of eachEntryOf(map)) {
-      said.set(name, (this.#value as Decoder<E>).metaValue(member));
+      said.set(name, says(member));
     }
     return said;
   }
@@ -355,6 +377,15 @@ export function dict<E>(value: Decoder<E>): DictDecoder<E> {
 /** Reads how a field reads; the class hands it over in its static block. */
 let runOfField: <T>(field: Field<T>) => Run<T>;
 
+/** The `says` this library gives its fields, which call the program's code only as a decoder's sayer does. */
+const LIBRARY_FIELD_SAYINGS = new WeakSet<object>();
+
+/** `says` recorded as one of this library's. */
+function libraryFieldSaying<T>(says: (value: T) => unknown): (value: T) => unknown {
+  LIBRARY_FIELD_SAYINGS.add(says);
+  return says;
+}
+
 /**
  * A field of an object decoder: what it reads of the object, the member it names, if one, and how
  * an issue holds the value it gives.
@@ -388,11 +419,21 @@ export class Field<T> {
     return this.#run(input, path);
   }
 
-  /** A value this field gives, as an issue's metadata holds it: as the decoder it reads with says it. */
+  /**
+   * A value this field gives, as an issue's metadata holds it: as the decoder it reads with says it.
+   * A `says` of the program's is called as the program's code, which a saying it asks for gives a
+   * value of its own.
+   */
   metaValue(value: T): unknown {
-    return this.#says === undefined ? described(value) : (this.#says as (value: T) => unknown)(value);
+    const says = this.#says;
+    if (says === undefined) {
+      return described(value);
+    }
+    return LIBRARY_FIELD_SAYINGS.has(says) ? (says as (value: T) => unknown)(value) : asTheProgram(says, undefined, value);
   }
 }
+
+sayingOfTheLibrary(Field.prototype.metaValue);
 
 /** How `field` reads, as {@link readerOf} gives how a decoder reads. */
 function readerOfField<T>(field: Field<T>, what: string): Run<T> {
@@ -413,16 +454,17 @@ export function field<T>(name: string, decoder: Decoder<T>): Field<T> {
       return failed(typeMismatch("object", input).under(at));
     }
     return reads(memberOf(input, name), at);
-  }, (value) => decoder.metaValue(value));
+  }, libraryFieldSaying(sayerOf(decoder, "a decoder")));
 }
 
 /** An optional field: `undefined` where the member is absent or the input is not an object, and otherwise the member read with `decoder`. */
 export function optionalField<T>(name: string, decoder: Decoder<T>): Field<T | undefined> {
   const reads = readerOf(decoder);
+  const says = sayerOf(decoder, "a decoder");
   return new Field(name, (input, path) => {
     const member = isObject(input) ? memberOf(input, name) : undefined;
     return member === undefined ? ok(undefined) : reads(member, path.child(name));
-  }, (value) => (value === undefined ? value : decoder.metaValue(value)));
+  }, libraryFieldSaying((value) => (value === undefined ? value : says(value))));
 }
 
 /** Whether a member was absent, null, or present with a value. */
@@ -448,6 +490,7 @@ export function presentWith<T>(value: T): Presence<T> {
  */
 export function optionalNullableField<T>(name: string, decoder: Decoder<T>): Field<Presence<T>> {
   const reads = readerOf(decoder);
+  const says = sayerOf(decoder, "a decoder");
   return new Field(name, (input, path) => {
     const member = isObject(input) ? memberOf(input, name) : undefined;
     if (member === undefined) {
@@ -458,18 +501,18 @@ export function optionalNullableField<T>(name: string, decoder: Decoder<T>): Fie
     }
     const read = reads(member, path.child(name));
     return read.issues === undefined ? ok(presentWith(read.value)) : read;
-  }, (presence) => {
+  }, libraryFieldSaying((presence) => {
     // Read as it holds its members, so that a presence the program made runs none of its code.
     const value = isRecord(presence) && inheritedProperty(presence, "state") === "present" && Object.hasOwn(presence, "value")
       ? inheritedProperty(presence, "value")
       : GETTER;
-    return value === GETTER ? described(presence) : presentWith(decoder.metaValue(value as T));
-  });
+    return value === GETTER ? described(presence) : presentWith(says(value));
+  }));
 }
 
 /** A field that reads the whole input with `decoder`, not a member of it. */
 export function flat<T>(decoder: Decoder<T>): Field<T> {
-  return new Field(undefined, readerOf(decoder), (value) => decoder.metaValue(value));
+  return new Field(undefined, readerOf(decoder), libraryFieldSaying(sayerOf(decoder, "a decoder")));
 }
 
 type Values<F extends readonly Field<unknown>[]> = { -readonly [K in keyof F]: F[K] extends Field<infer T> ? T : never };
@@ -480,6 +523,7 @@ type Values<F extends readonly Field<unknown>[]> = { -readonly [K in keyof F]: F
  */
 export class ObjectDecoder<T extends readonly unknown[]> extends Chain<T> {
   readonly #fields: readonly Field<unknown>[];
+  readonly #says: readonly ((value: unknown) => unknown)[];
 
   /**
    * A decoder of `fields`, reading each in turn; or, where `run` is given, as `run` does, a decoder
@@ -496,6 +540,7 @@ export class ObjectDecoder<T extends readonly unknown[]> extends Chain<T> {
       return gathered(results) as Result<T>;
     }));
     this.#fields = given;
+    this.#says = given.map((field, i) => sayerOf(field, `the field at ${i}`));
   }
 
   /** A decoder of this class, with these fields, that reads as `run` does. */
@@ -521,7 +566,7 @@ export class ObjectDecoder<T extends readonly unknown[]> extends Chain<T> {
       if (part === GETTER) {
         return value;
       }
-      said.push((this.#fields[i] as Field<unknown>).metaValue(part));
+      said.push((this.#says[i] as (value: unknown) => unknown)(part));
     }
     return said;
   }
@@ -752,3 +797,8 @@ export function oneOf<const D extends readonly Decoder<unknown>[]>(...candidates
     return failed(new Issue("one_of_failed", { meta: describedMeta({ candidates: failures }) }).under(path));
   });
 }
+
+sayingOfTheLibrary(ListDecoder.prototype.metaValue);
+sayingOfTheLibrary(SetDecoder.prototype.metaValue);
+sayingOfTheLibrary(DictDecoder.prototype.metaValue);
+sayingOfTheLibrary(ObjectDecoder.prototype.metaValue);

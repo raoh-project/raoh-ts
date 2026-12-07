@@ -7,6 +7,7 @@ import { Comparison, comparand } from "../src/meta.ts";
 import {
   Decimal,
   Decoder,
+  Field,
   Float,
   Issue,
   Issues,
@@ -766,8 +767,47 @@ test("says the value a list decoder gave as its check reads it, each part once",
   assert.equal(expected(list(float()).toSet(), ValueSet.of([x])), "must contain [0.1]");
   assert.equal(expected(float().refine(() => true, new Issue("custom")), x), "must contain 0.1");
 
-  // A saying thrown out of, and caught by a class of the program's, keeps how deep it went: the
-  // list holding a part 995 levels deep is cut 6 levels down, and said whole 1 level down.
+  // What the program's code is given of a saying is its own to change, whichever way it asks for
+  // it: through super, from another decoder, in a field's says, in a lazy decoder's function and in
+  // an equals. Each changes what it was given, and nothing else said within the saying changes.
+  const one = [1];
+  const ints = list(int());
+  const changed = (said: unknown, item: unknown) => {
+    (said as unknown[]).push(item);
+    return said;
+  };
+  class Extended extends ListDecoder<number> {
+    override metaValue(value: number[]): unknown {
+      return changed(super.metaValue(value), 99);
+    }
+  }
+  const extended = new Extended((input) => ok(input as number[]), int());
+  assert.deepEqual(list(extended).metaValue([one, one]), [[1, 99], [1, 99]]);
+  class Within extends ListDecoder<number[]> {
+    override metaValue(value: number[][]): unknown {
+      changed((super.metaValue(value) as unknown[])[0], 99);
+      changed(ints.metaValue(one), 7);
+      return super.metaValue(value);
+    }
+  }
+  const within = new Within((input) => ok(input as number[][]), ints);
+  assert.deepEqual(list(within).metaValue([[one], [one]]), [[[1]], [[1]]]);
+  const own = new Field("a", (input: unknown) => ok(input as number[]), (value) => changed(ints.metaValue(value), 5));
+  assert.deepEqual(object(field("b", ints), own).metaValue([one, one]), [[1], [1, 5]]);
+  const making = lazy(() => (changed(ints.metaValue(one), 8), ints));
+  assert.deepEqual(object(field("b", ints), field("c", making)).metaValue([one, one]), [[1], [1]]);
+  class Compared {
+    equals(): boolean {
+      changed(ints.metaValue(one), 6);
+      return false;
+    }
+  }
+  const compared = { decodeAt: (input: unknown) => ok(input), metaValue: () => new Compared() } as unknown as Decoder<unknown>;
+  const set = object(field("b", ints), field("c", list(compared).toSet()));
+  assert.deepEqual((set.metaValue([one, ValueSet.of([1, 2])]) as unknown[])[0], [1]);
+
+  // A saying thrown out of, and caught by a class of the program's, leaves the rest of the saying
+  // whole: the list holding a part 995 levels deep is cut 6 levels down, and said whole 1 level down.
   class Catching extends ListDecoder<unknown> {
     override metaValue(value: unknown[]): unknown {
       try {

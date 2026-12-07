@@ -68,6 +68,11 @@ export interface MetaReading {
   readonly stopped: Map<object, Map<object, Map<number, unknown>>>;
   /** Whether each list read has a hole, asked once however many places hold it. */
   readonly holes: Map<object, boolean>;
+  /**
+   * How many calls of the program's code the saying is within now. What a saying asked for within
+   * one gives is the program's, to change as it likes, so it is said anew and kept nowhere.
+   */
+  program: number;
   /** How many lazy decoders the saying is within now. */
   depth: number;
   /** The deepest the saying went, past the bound where a lazy decoder stopped. */
@@ -86,7 +91,7 @@ export function beginSaying(): { readonly now: MetaReading; readonly began: bool
   if (reading !== undefined) {
     return { now: reading, began: false };
   }
-  reading = { said: new Map(), stopped: new Map(), holes: new Map(), depth: 0, reached: 0 };
+  reading = { said: new Map(), stopped: new Map(), holes: new Map(), program: 0, depth: 0, reached: 0 };
   return { now: reading, began: true };
 }
 
@@ -110,14 +115,71 @@ export function inOneSaying<R>(say: () => R): R {
   }
 }
 
+/** The `metaValue` of each class of this library that calls the program's code only as {@link asTheProgram} does. */
+const LIBRARY_SAYINGS = new WeakSet<object>();
+
+/** Records `say` as a `metaValue` of this library's, which calls the program's code only as {@link asTheProgram} does. */
+export function sayingOfTheLibrary(say: (value: never) => unknown): void {
+  LIBRARY_SAYINGS.add(say);
+}
+
+/**
+ * `say` called with `value` on `self` as the program's code, which may keep and change what it is
+ * given: every saying asked for within it, a `super.metaValue` included, gives a value said anew,
+ * which nothing of the library's holds.
+ */
+export function asTheProgram(say: (value: never) => unknown, self: unknown, value: unknown): unknown {
+  const now = reading;
+  if (now === undefined) {
+    return (say as (value: unknown) => unknown).call(self, value);
+  }
+  now.program += 1;
+  try {
+    return (say as (value: unknown) => unknown).call(self, value);
+  } finally {
+    now.program -= 1;
+  }
+}
+
+/**
+ * How `sayer`, a decoder or a field, says a value, as a decoder that holds it calls it: its
+ * `metaValue`, read once here as {@link decoderOf} reads it. One of this library's is called as it
+ * is; one of the program's, as {@link asTheProgram} calls it.
+ *
+ * @throws {TypeError} where `sayer` has no `metaValue`, or a getter in its place
+ */
+export function sayerOf(sayer: unknown, what: string): (value: unknown) => unknown {
+  const say = inheritedProperty(withMethods(sayer, what, "metaValue"), "metaValue") as (value: unknown) => unknown;
+  if (LIBRARY_SAYINGS.has(say)) {
+    return say.bind(sayer);
+  }
+  // As asTheProgram calls it, written out here: a decoder that holds itself calls this once a
+  // level, and a call of asTheProgram's in between would cost the stack another.
+  return (value) => {
+    const now = reading;
+    if (now === undefined) {
+      return say.call(sayer, value);
+    }
+    now.program += 1;
+    try {
+      return say.call(sayer, value);
+    } finally {
+      now.program -= 1;
+    }
+  };
+}
+
 /**
  * What `decoder` says of `holder`, a list, a map or the values of an object's fields, within the
  * saying under way, or a new one where none is: what it said of it before, where that holds at the
  * depth the saying is at, and otherwise what `say` makes of it, kept for each place `holder` is held
  * again. Every decoder whose values hold others says them through this, so that whatever holds a
  * part many times says it once, and how deep a lazy decoder below it stopped is recorded whatever
- * holds it. Where `say` throws, as the program's code it reaches may, the depth it went to is kept
- * as reached all the same.
+ * holds it.
+ *
+ * Within the program's code, nothing is kept or given again: what is said there is the program's.
+ * So a throw out of `say` that something catches within the saying is caught by the program's code,
+ * and every saying it passes on the way is one within that code, which keeps nothing.
  */
 export function sayHolder<D extends object, H extends object>(
   decoder: D,
@@ -125,23 +187,22 @@ export function sayHolder<D extends object, H extends object>(
   say: (this: D, holder: H) => unknown,
 ): unknown {
   const { now, began } = beginSaying();
-  let outer: number | undefined;
+  if (now.program > 0) {
+    // The program's code runs within a saying under way, so this call began none to end.
+    return say.call(decoder, holder);
+  }
   try {
     const before = saidBefore(now, decoder, holder);
     if (before !== undefined) {
       return before.said;
     }
-    outer = startSaid(now);
+    const outer = startSaid(now);
     const said = say.call(decoder, holder);
     const reached = now.reached;
     now.reached = Math.max(outer, reached);
-    outer = undefined;
     keep(now, decoder, holder, said, reached);
     return said;
   } finally {
-    if (outer !== undefined) {
-      now.reached = Math.max(outer, now.reached);
-    }
     if (began) {
       endSaying();
     }
@@ -389,11 +450,11 @@ export class Chain<T> extends Decoder<T> {
 /** A decoder that reads as `run` does and gives values of `inner`'s kind, which it holds as metadata as `inner` does. */
 export class Around<T> extends Decoder<T> {
   readonly #run: Run<T>;
-  readonly #inner: Decoder<NonNullable<T>>;
+  readonly #says: (value: unknown) => unknown;
 
   constructor(inner: Decoder<NonNullable<T>>, run: Run<T>) {
     super();
-    this.#inner = inner;
+    this.#says = sayerOf(inner, "a decoder");
     this.#run = run;
   }
 
@@ -407,7 +468,7 @@ export class Around<T> extends Decoder<T> {
   }
 
   metaValue(value: T): unknown {
-    return value === null || value === undefined ? value : this.#inner.metaValue(value);
+    return value === null || value === undefined ? value : this.#says(value);
   }
 }
 
@@ -417,9 +478,15 @@ export class Around<T> extends Decoder<T> {
  *
  * A decoder that holds itself reads the input one call within another, so how deep it reads is
  * bounded, as `parse` bounds the text it reads: a value it reaches more than 1000 levels down gives
- * `invalid_format` there, under the message key `invalid_format.depth`, rather than the stack
- * overflowing. A lazy decoder that reads the same input at the same place within itself, reading
- * nothing below it first, would never end, and is refused with a `TypeError` where it does.
+ * `invalid_format` there, under the message key `invalid_format.depth`. What the bound holds is the
+ * depth of the input, not the stack: how many calls a level costs depends on the decoders that
+ * read it, and the decoders of this library leave room on Node's default stack for what was
+ * measured of them, not for any decoder a program composes. A lazy decoder that reads the same
+ * input at the same path within itself, reading nothing below it first, would never end, and is
+ * refused with a `TypeError` where it does.
+ *
+ * Where `make` throws, so does the use that asked for its decoder, and the next use asks again.
+ * Where `make` uses the decoder it is making, it is refused with a `TypeError`.
  *
  * @throws {TypeError} where `make` is no function
  */
@@ -456,10 +523,17 @@ function depthWithin(outerInput: unknown, outerPath: Path | undefined, outerDept
   return outerDepth + 1 + depthOf(path);
 }
 
+/** How the decoder a lazy decoder's function gave reads and says values, each read once. */
+interface Made<T> {
+  readonly reads: Run<T>;
+  readonly says: (value: unknown) => unknown;
+}
+
 class Lazy<T> extends Decoder<T> {
   readonly #make: () => Decoder<T>;
-  #made: Decoder<T> | undefined;
-  #reads: Run<T> | undefined;
+  #made: Made<T> | undefined;
+  /** Whether `make` is being asked now, which a use of this decoder within it would ask again. */
+  #making = false;
   /** What this decoder is reading now, one call within another, and how deep each is. */
   readonly #inputs: unknown[] = [];
   readonly #depths: number[] = [];
@@ -469,9 +543,25 @@ class Lazy<T> extends Decoder<T> {
     this.#make = make;
   }
 
-  #target(): Decoder<T> {
-    this.#made ??= decoderOf<T>(this.#make(), "what the function of a lazy decoder gives");
-    return this.#made;
+  /**
+   * The decoder `make` gives, asked for the first time it gives one: a throw from `make` keeps
+   * nothing, so the next use asks again.
+   */
+  #target(): Made<T> {
+    if (this.#made !== undefined) {
+      return this.#made;
+    }
+    if (this.#making) {
+      throw new TypeError("the function of a lazy decoder uses the decoder it is making");
+    }
+    this.#making = true;
+    try {
+      const made = decoderOf<T>(asTheProgram(this.#make, undefined, undefined), "what the function of a lazy decoder gives");
+      this.#made = { reads: readerOf(made), says: sayerOf(made, "what the function of a lazy decoder gives") };
+      return this.#made;
+    } finally {
+      this.#making = false;
+    }
   }
 
   decodeAt(input: unknown, path: Path): Result<T> {
@@ -483,20 +573,23 @@ class Lazy<T> extends Decoder<T> {
     if (depth > DEPTH) {
       return failed(new Issue("invalid_format", { messageKey: INVALID_FORMAT_DEPTH, meta: { max: DEPTH }, path }));
     }
-    // A call within another is as deep or deeper, so the calls at this depth are the last ones.
+    // A call within another is as deep or deeper, so the calls at this depth are the last ones. Each
+    // is at this very path: `depthWithin` counts a call as deep as the one it is within only at
+    // that one's path, and with its input.
     for (let i = this.#depths.length - 1; i >= 0 && this.#depths[i] === depth; i -= 1) {
       if (Object.is(this.#inputs[i], input)) {
         throw new TypeError(`a lazy decoder reads the input at ${path.toString() || "the root"} within itself, which never ends`);
       }
     }
+    // Asked before anything of the reading is recorded, so that a throw from `make` leaves none.
+    const { reads } = this.#target();
     this.#inputs.push(input);
     this.#depths.push(depth);
-    this.#reads ??= readerOf(this.#target());
     lazyInput = input;
     lazyPath = path;
     lazyDepth = depth;
     try {
-      return this.#reads(input, path);
+      return reads(input, path);
     } finally {
       lazyInput = outerInput;
       lazyPath = outerPath;
@@ -522,7 +615,7 @@ class Lazy<T> extends Decoder<T> {
     now.depth += 1;
     now.reached = Math.max(now.reached, now.depth);
     try {
-      return this.#target().metaValue(value);
+      return this.#target().says(value);
     } finally {
       now.depth -= 1;
       if (began) {
@@ -531,6 +624,10 @@ class Lazy<T> extends Decoder<T> {
     }
   }
 }
+
+sayingOfTheLibrary(Decoder.prototype.metaValue);
+sayingOfTheLibrary(Around.prototype.metaValue);
+sayingOfTheLibrary(Lazy.prototype.metaValue);
 
 /** A decoder giving `null` for a JSON null, and reading anything else, absence included, with `inner`. */
 export function nullable<T>(inner: Decoder<T>): Decoder<T | null> {

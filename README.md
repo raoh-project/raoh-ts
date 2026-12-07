@@ -204,8 +204,12 @@ check keeps the class of the decoder it is added to, and so how it says its valu
 is. One `metaValue` called from outside any other is one saying, which every `metaValue` it
 reaches is part of: a class of the program's that extends a list decoder and calls
 `super.metaValue`, and the decoders within a `lazy` one, so that what is shared is said once and a
-lazy decoder says no deeper than it reads. A `Proxy` is what JavaScript leaves no way around: it is
-read through its traps.
+lazy decoder says no deeper than it reads. A `metaValue` of the program's, the `says` of a `Field`
+it makes and the function it gives `lazy` are the program's code, and what a saying gives them is
+theirs to change: every `metaValue` they call, `super.metaValue` included, says its value anew and
+keeps nothing of it, so the time they take on a value that shares its parts is theirs to bound.
+What they give is kept as what the decoder said, wherever the part is held again. A `Proxy` is what
+JavaScript leaves no way around: it is read through its traps.
 
 Comparing is another question: what the program's values mean is the program's to say. `same`,
 and so `unique`, `contains`, `containsAll` and `ValueSet`, compares two values of the model as the
@@ -279,11 +283,16 @@ says no more of it, so the stack does not overflow. How deep a value is counts t
 at the root: such a part is a level below the lazy decoder that reads its whole, however it was
 read. Each of this library's decoders a level of the
 input passes through costs the stack one call, a decoder of a class of the program's that defines
-its own `decodeAt` two. With Node's default stack, a decoder made of a few of them a level reads
-1000 levels before it is compiled and leaves room for a thousand calls of its caller's. A
-recursion written without `lazy`, as a function given to `decoder` that calls the decoder again,
-has no such bound. A lazy decoder that reads its input again at the same place within itself,
-reading nothing below it, would never end, and is refused with a `TypeError` where it does. What
+its own `decodeAt` two. With Node's default stack, each decoder made of a few of them a level that
+the tests read reads 1000 levels before it is compiled and leaves room for a thousand calls of its
+caller's. That is what was measured of those decoders, not a bound on the stack: what the bound
+holds is the depth of the input, and how much stack a level costs depends on the decoders that
+read it. A recursion written without `lazy`, as a function given to `decoder` that calls the
+decoder again, has no such bound. A lazy decoder that reads its input again at the same path
+within itself, reading nothing below it, would never end, and is refused with a `TypeError` where
+it does. Where the function given to `lazy` throws, so does the use that asked for its decoder, and
+the next use asks again; a function that uses the decoder it is making is refused with a
+`TypeError`. What
 an issue says of a value, as `contains` says the element it is to find, is said through a lazy
 decoder as deep as decoding reads, and below that the value is named.
 
