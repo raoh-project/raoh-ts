@@ -16,6 +16,35 @@
 const mapEntries = Map.prototype.entries;
 const mapGet = Map.prototype.get;
 const setValues = Set.prototype.values;
+const mapSize = Object.getOwnPropertyDescriptor(Map.prototype, "size")?.get as (this: object) => number;
+const setSize = Object.getOwnPropertyDescriptor(Set.prototype, "size")?.get as (this: object) => number;
+
+/**
+ * Whether `value` holds what a `Map` holds, of whatever class: what `Map`'s own methods read. An
+ * object with `Map.prototype` that `Map` did not make is no map, and nor is a `Proxy` of one;
+ * `instanceof` reads only the prototype. It runs no code of the program's and never throws.
+ */
+export function isMap(value: unknown): value is ReadonlyMap<unknown, unknown> {
+  return holdsSlot(mapSize, value);
+}
+
+/** Whether `value` holds what a `Set` holds, of whatever class, as {@link isMap} tells a map. */
+export function isSet(value: unknown): value is ReadonlySet<unknown> {
+  return holdsSlot(setSize, value);
+}
+
+function holdsSlot(size: (this: object) => number, value: unknown): boolean {
+  if (typeof value !== "object" || value === null) {
+    return false;
+  }
+  try {
+    size.call(value);
+    return true;
+  } catch {
+    // The built-in getter refuses a receiver without its slot, and does nothing else.
+    return false;
+  }
+}
 
 /** What a getter is in place of the value it would give. */
 export const GETTER: unique symbol = Symbol("getter");
@@ -44,6 +73,23 @@ export function ownProperties(value: object): [string, unknown][] {
 export function elementAt(array: readonly unknown[], index: number): unknown {
   return ownProperty(array, String(index));
 }
+
+/**
+ * Whether `array` has an index with no element, a hole, below its length. It is counted from the
+ * indexes the array holds, so a sparse array of a large length is not walked index by index.
+ */
+export function hasHole(array: readonly unknown[]): boolean {
+  let elements = 0;
+  for (const key of Reflect.ownKeys(array)) {
+    if (typeof key === "string" && INDEX.test(key) && Number(key) < array.length) {
+      elements += 1;
+    }
+  }
+  return elements !== array.length;
+}
+
+/** The text of an array index as JavaScript writes one: no sign, no leading zero. */
+const INDEX = /^(?:0|[1-9][0-9]*)$/;
 
 /** Whether `array` holds an element, or a getter, at `index`. */
 export function holds(array: readonly unknown[], index: number): boolean {

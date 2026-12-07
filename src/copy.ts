@@ -35,11 +35,46 @@ const made = new WeakSet<object>();
 
 /**
  * Records `value` as made by its class's constructor, and freezes it. Each constructor calls this
- * last, once every field is set.
+ * last, once every field is set and every invariant of its class holds: a record here says that
+ * they hold, not merely that the constructor ran. So a constructor that takes what only this
+ * library may hand it, such as the parts of a value already checked, is private to the library
+ * in JavaScript too, by a token no one else holds (see `token`).
  */
 export function madeHere<T extends object>(value: T): T {
   made.add(value);
   return Object.freeze(value);
+}
+
+/**
+ * What a constructor that is private to this library asks to be handed. TypeScript's `private`
+ * holds only in TypeScript, and `Reflect.construct` calls any constructor; one that checks for this
+ * token is called by this library's code alone, which hands it only what it has checked.
+ */
+export const token: unique symbol = Symbol("made by @raoh/core");
+
+/** Refuses a call of a constructor private to this library from anywhere else. */
+export function privately(given: unknown, name: string, instead: string): void {
+  if (given !== token) {
+    throw new TypeError(`a ${name} is made by ${instead}, not by its constructor`);
+  }
+}
+
+/**
+ * Whether `value` presents itself as a value of one of this library's classes, of this copy or
+ * another, made by a constructor or not: what carries the tag of one. Of these, only a value this
+ * copy made ({@link isMade}) holds what the class's methods rely on. It never throws.
+ */
+export function carriesLibraryTag(value: unknown): boolean {
+  if (typeof value !== "object" || value === null) {
+    return false;
+  }
+  const tag = toStringTagOf(value);
+  return typeof tag === "string" && tag.startsWith(PREFIX);
+}
+
+/** Whether one of this copy's constructors made `value`. It never throws. */
+export function isMade(value: unknown): boolean {
+  return typeof value === "object" && value !== null && made.has(value);
 }
 
 /** The `Symbol.toStringTag` of this library's class `name`, the same in every copy of it. */
@@ -53,23 +88,26 @@ export function tagged(type: Function & { readonly prototype: object }, name: st
 }
 
 /**
- * Whether `value` is an instance of `type`, this copy's class `name`, as an input or an argument
- * is checked. The class is typed by its prototype, since a class with a private constructor is no
- * type `new` can be asked of.
+ * Whether `value` is an instance of `type`, this copy's class `name`, that its constructor made,
+ * as an input or an argument is checked. The class is typed by its prototype, since a class with a
+ * private constructor is no type `new` can be asked of.
  *
- * @throws {TypeError} where it is an instance of the class of that name another copy has
+ * @throws {TypeError} where it carries the class's name and no constructor of this copy made it:
+ *   another copy made it, or `Object.create` did
  */
 export function ofThisCopy<T extends object>(value: unknown, type: Function & { readonly prototype: T }, name: string): value is T {
   if (typeof value !== "object" || value === null) {
     return false;
   }
-  if (value instanceof type) {
+  if (made.has(value) && value instanceof type) {
     return true;
   }
   if (toStringTagOf(value) === PREFIX + name) {
     throw new TypeError(
-      `a ${name} made by another copy of @raoh/core: a library built on Raoh and the application using it have to `
-        + "share one, which the library's peer dependency on @raoh/core gives them",
+      value instanceof type
+        ? `an object with the prototype of a ${name} that no constructor made, which holds none of what a ${name} holds`
+        : `a ${name} made by another copy of @raoh/core: a library built on Raoh and the application using it have to `
+          + "share one, which the library's peer dependency on @raoh/core gives them",
     );
   }
   return false;
@@ -86,16 +124,17 @@ export function isExactly<T extends object>(value: unknown, type: Function & { r
 }
 
 /**
- * The words for `value` where it is a value of one of this library's classes that another copy of
- * the library made, and `undefined` otherwise. It never throws.
+ * The words for `value` where it carries the name of one of this library's classes and no
+ * constructor of this copy made it, and `undefined` otherwise. It never throws.
  */
-export function anotherCopys(value: unknown): string | undefined {
+export function unmadeWords(value: unknown): string | undefined {
   if (typeof value !== "object" || value === null || made.has(value)) {
     return undefined;
   }
   const tag = toStringTagOf(value);
   return typeof tag === "string" && tag.startsWith(PREFIX)
-    ? `a ${tag.slice(PREFIX.length)} made by another copy of @raoh/core`
+    ? `a ${tag.slice(PREFIX.length)} no constructor of this copy of @raoh/core made: another copy made it, `
+      + "or Object.create did"
     : undefined;
 }
 

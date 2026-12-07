@@ -5,12 +5,13 @@
 // comparing asks what the program says its values mean, and writing asks nothing of the program.
 
 import { Decimal } from "./decimal.ts";
-import { GETTER, elementAt, holds, inWords, nameOf } from "./data.ts";
+import { GETTER, elementAt, hasHole, inWords, nameOf } from "./data.ts";
 import { Float, compareFloats } from "./float.ts";
 import { type Issues, issuesOf } from "./issue.ts";
 import { type MetaKind, eachMember, eachSetMember, holdsOthers, lexemeText, metaKindOf, setMembers } from "./metadata.ts";
+import { ValueSet } from "./set.ts";
 import type { Temporal } from "./temporal.ts";
-import { isExactly } from "./copy.ts";
+import { carriesLibraryTag, isExactly, isMade } from "./copy.ts";
 
 /** How deep a value can nest and still be a value of the model, as metadata.ts reads one. */
 const DEPTH = 1000;
@@ -30,8 +31,11 @@ const DEPTH = 1000;
  * is outside the model too, and the same as itself alone; so is a list with a hole or a getter, a
  * record with a getter, and a `Map` with a key that is not a string.
  *
- * It is an equivalence: every value is the same as itself, and the two answers of each pair and
- * of each chain agree, wherever the `equals` methods it asks agree as one does.
+ * It is an equivalence, and it ends, wherever the `equals` methods it asks keep the contract an
+ * `equals` keeps in Java: each is reflexive, symmetric and transitive, gives the same answer for
+ * values that have not changed, ends, and changes nothing. A comparison runs the program's `equals`
+ * and nothing else of the program's, and relies on that contract; what it is given otherwise, it
+ * does not rely on.
  */
 export function same(a: unknown, b: unknown): boolean {
   return new Comparison().same(a, b);
@@ -43,14 +47,34 @@ export function includesSame(values: readonly unknown[], value: unknown): boolea
   return values.some((each) => comparison.same(each, value));
 }
 
+declare const COMPARAND: unique symbol;
+
+/**
+ * A value as a decoder keeps one it compares with: what {@link comparand} made of it, which only
+ * {@link same} and {@link includesSame} read. It is no value of the type it was made from.
+ */
+export type Comparand = { readonly [COMPARAND]: true };
+
+/**
+ * `value` as {@link same} compares it, fixed now: {@link same} gives for it and any other value what
+ * it gives for `value` and that value as `value` is now, however `value` changes afterwards. Each
+ * list, set, map and record of the model in it is copied; each value outside the model is held as it
+ * is, as a value the program says what it is the same as, and whose `equals` keeps the contract
+ * {@link same} relies on; and a list, set, map or record outside the model, compared as itself
+ * alone, is held as it is too, which changing it does not change.
+ */
+export function comparand(value: unknown): Comparand {
+  return new Comparison().comparand(value) as Comparand;
+}
+
 /**
  * One run of comparisons, which remembers what it found of each value it read: whether it is in
  * the model, and which pairs are the same. Whether a value is in the model is decided before any
  * part of it is compared, so a comparison of two values of the model walks two finite trees, and
  * one of a value outside it compares nothing inside it.
  *
- * What it remembers holds only while the values do not change, which they do not during one
- * operation of the library's.
+ * What it remembers holds while the values do not change. Nothing of the library's changes them,
+ * and an `equals` it asks keeps the contract {@link same} relies on, so they do not during one run.
  */
 export class Comparison {
   /** The height of each list, set, map and record read: `OUTSIDE` for one outside the model. */
@@ -88,6 +112,30 @@ export class Comparison {
         // A scalar is the same only as itself, which Object.is said it is not; issues are the
         // same only as themselves.
         return false;
+    }
+  }
+
+  /** `value` as {@link comparand} fixes it, read through what this run found of it. */
+  comparand(value: unknown): unknown {
+    const kind = this.#kind(value);
+    if (kind === undefined || !holdsOthers(kind)) {
+      return value;
+    }
+    const held = value as object;
+    switch (kind) {
+      case "list": {
+        const list = held as readonly unknown[];
+        return Object.freeze(Array.from({ length: list.length }, (_, i) => this.comparand(elementAt(list, i))));
+      }
+      case "set":
+        return ValueSet.of(setMembers(held).map((member) => this.comparand(member)));
+      default: {
+        const out: Record<string, unknown> = {};
+        for (const [name, each] of eachMember(held, kind)) {
+          Object.defineProperty(out, name as string, { value: this.comparand(each), enumerable: true });
+        }
+        return Object.freeze(out);
+      }
     }
   }
 
@@ -217,9 +265,12 @@ function partsOf(value: object, kind: "list" | "set" | "map" | "record"): unknow
   switch (kind) {
     case "list": {
       const list = value as readonly unknown[];
+      if (hasHole(list)) {
+        return undefined;
+      }
       for (let i = 0; i < list.length; i += 1) {
         const element = elementAt(list, i);
-        if (!holds(list, i) || element === GETTER) {
+        if (element === GETTER) {
           return undefined;
         }
         parts.push(element);
@@ -260,9 +311,17 @@ function isMembers(kind: MetaKind): boolean {
  * is an instance of a class that has one, and otherwise only where they are one value. A plain
  * object, an array, a `Set` and a `Map` have no `equals` of their own to ask, even where a member
  * is named so.
+ *
+ * A value of this library's classes outside the model, such as a `Path`, is compared by its class's
+ * `equals` only with one of the same class, and only where this copy's constructors made both: its
+ * methods rely on what the constructor made, which an object made by `Object.create` or by another
+ * copy does not hold. Any other such object is the same as itself alone.
  */
 function outsideSame(a: unknown, b: unknown): boolean {
   if (typeof a !== "object" || a === null || metaKindOf(a) !== undefined) {
+    return Object.is(a, b);
+  }
+  if (carriesLibraryTag(a) && !(isMade(a) && isMade(b) && Object.getPrototypeOf(a) === Object.getPrototypeOf(b))) {
     return Object.is(a, b);
   }
   const equals = (a as { equals?: unknown }).equals;

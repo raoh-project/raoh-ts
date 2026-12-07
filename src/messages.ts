@@ -1,6 +1,8 @@
 // Writing an issue's message in a person's language.
 
 import { text } from "./arguments.ts";
+import { privately, token } from "./copy.ts";
+import { inWords } from "./data.ts";
 import { CATALOG } from "./catalog.ts";
 import type { Issue } from "./issue.ts";
 import { messageForm } from "./meta.ts";
@@ -31,11 +33,17 @@ export class Messages implements MessageResolver {
   readonly #parent: Messages | undefined;
   readonly #fallback: ((issue: Issue) => string) | undefined;
 
+  /** Takes a map of templates no one else holds, and a parent this library made. */
   private constructor(
+    given: typeof token,
     templates: ReadonlyMap<string, string>,
     parent: Messages | undefined,
     fallback: ((issue: Issue) => string) | undefined = undefined,
   ) {
+    privately(given, "Messages", "Messages.fromProperties, empty or one of the catalogues");
+    if (parent !== undefined && !(typeof parent === "object" && parent !== null && #templates in parent)) {
+      throw new TypeError(`a catalogue falls back to a catalogue, not to ${inWords(parent)}`);
+    }
     // A template is an issue's sentence: what is no text is refused where the catalogue is made.
     for (const [key, template] of templates) {
       text(template, `the template of ${text(key, "a message key")}`);
@@ -57,7 +65,7 @@ export class Messages implements MessageResolver {
 
   /** A catalogue with no templates, in which every issue reads `validation failed: <code>`. */
   static empty(): Messages {
-    return new Messages(new Map(), undefined);
+    return new Messages(token, new Map(), undefined);
   }
 
   /**
@@ -73,7 +81,7 @@ export class Messages implements MessageResolver {
     for (const [key, template] of loadProperties(text)) {
       templates.set(key.startsWith("raoh.") ? key.slice("raoh.".length) : key, template);
     }
-    return new Messages(templates, undefined);
+    return new Messages(token, templates, undefined);
   }
 
   /**
@@ -88,6 +96,7 @@ export class Messages implements MessageResolver {
   /** This catalogue with `parent` beneath its last layer, as a locale's file sits over its parent's. */
   fallingBackTo(parent: Messages): Messages {
     return new Messages(
+      token,
       this.#templates,
       this.#parent === undefined ? parent : this.#parent.fallingBackTo(parent),
       this.#fallback,
@@ -100,12 +109,12 @@ export class Messages implements MessageResolver {
    * sentence it has for them, and still lets a catalogue that does have a template for one win.
    */
   withFallback(fallback: (issue: Issue) => string): Messages {
-    return new Messages(this.#templates, this.#parent, fallback);
+    return new Messages(token, this.#templates, this.#parent, fallback);
   }
 
   /** A layer of `overrides`, keyed by message key or code, over this catalogue. */
   withOverrides(overrides: Readonly<Record<string, string>>): Messages {
-    return new Messages(new Map(Object.entries(overrides)), this);
+    return new Messages(token, new Map(Object.entries(overrides)), this);
   }
 
   /** The template the most specific layer holding `key` has, if one does. */

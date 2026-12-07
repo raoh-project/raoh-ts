@@ -132,13 +132,29 @@ keys, as the specification's map is from strings. An issue holds a copy of its o
 is made, which nothing can change: a list as a frozen array, a set as a `ValueSet`, and a map or a
 record as a frozen plain object. It refuses with a `TypeError` anything else: a function, a
 `Date`, an instance of a class of the program's, an object with a getter, a `Map` with a key that
-is not text, a value of this library's classes that their constructor did not make, a value that
-holds itself, and a string or a member name with an unpaired surrogate. What a decoder decoded and
-puts in an issue, as `unique()` puts the duplicates, is held as it is where it is such a value,
-and by its name (`Date`, `Point`) where it is not, since a function given to the decoder may have
-made it anything. What a decoder is configured with and lists in its issues — allowed values,
-bounds, variants, the elements `contains` requires — is read once, where the decoder is made, and
-refused there where an issue would refuse it.
+is not text, a list with a hole, a value of this library's classes that their constructor did not
+make, a value that holds itself, and a string or a member name with an unpaired surrogate.
+
+Whatever an issue holds, its JSON can be written. The specification sets no bound, and this
+library sets one of its own: the metadata of an issue, as its JSON writes it, nests at most 1000
+levels and writes at most 1,000,000 values. That is counted over the whole value, the metadata of
+other issues it is made of included, and a value held in many places is counted at each, since the
+JSON writes it at each. A metadata value past either is refused when the issue is made.
+
+What a decoder decoded and puts in an issue, as `unique()` puts the duplicates and `oneOf` the
+candidates' issues, is held as it is where it is such a value, and named where it is not, since a
+function given to the decoder may have made it anything: a value outside the model by its class
+(`Date`, `Point`); a list, set, map or record that holds itself, or is part of one that does, by
+its class, from wherever it is reached; and one whose JSON would go past the bounds, by its class.
+A part is held whole or named, by what the part is, so the same value is described the same way
+wherever it is reached. A set some member of which is named is held as a list, since two members
+named alike are still two. A decoder's issue is made whatever the input.
+
+What a decoder is configured with is read once, where the decoder is made. A value it compares
+with, as `contains` and `containsAll` do, is fixed twice over there: once as `same` compares it,
+each list, set, map and record of the model in it copied and each value of the program's kept as
+the program's, and once as the decoder's `metaValue` says it in an issue, which is handed the value
+itself. Allowed values, bounds and variants are refused there where an issue would refuse them.
 
 An issue holds only text, as JSON and every Raoh read it, and a JavaScript string can hold an
 unpaired surrogate. So whatever a caller configures that an issue may come to say — a field name,
@@ -149,17 +165,29 @@ text, and otherwise the value is named `Object`.
 
 Reading a value runs none of the program's code. A decoder, an issue, a message and the JSON read
 an object by its own properties that hold values, an array by its indexes, a `Map` and a `Set` by
-what `Map` and `Set` hold, and this library's values through its own classes. A member that is a
-getter is refused where a decoder reads it, and a `toString`, `toJSON` or iterator the program
-defines is never called. A `Proxy` is what JavaScript leaves no way around: it is read through its
-traps.
+what `Map` and `Set` hold, and this library's values through its own classes. A `Map` and a `Set`
+are told by what JavaScript holds them with, not by their prototype, so an object made with
+`Object.create(Map.prototype)` is no map. A value of this library's classes is one only where its
+own constructor made it, and a constructor that takes what only the library may hand it refuses
+any other caller, `Reflect.construct` included: `Path`, `ValueSet` and `Messages` are made through
+their static methods, the temporal values by parsing. A member that is a getter is refused where a
+decoder reads it, and a `toString`, `toJSON` or iterator the program defines is never called. A
+`Proxy` is what JavaScript leaves no way around: it is read through its traps.
 
 Comparing is another question: what the program's values mean is the program's to say. `same`,
 and so `unique`, `contains`, `containsAll` and `ValueSet`, compares two values of the model as the
 model does, a set by its members each counted once and a map by its members in any order, and a
 value outside it by the `equals` its class has, or as itself alone where it has none. A list,
 set, map or record that holds itself or nests deeper than 1000 is outside the model, so a
-comparison always ends. `same` is an equivalence wherever the `equals` it asks are.
+comparison always ends. A value that carries the name of one of this library's classes and that
+no constructor of this copy made, one of another copy included, is the same as itself alone: the
+library runs its own methods only on what it made.
+
+That is the one place the library runs code of the program's, and it relies on the contract an
+`equals` keeps in Java: reflexive, symmetric and transitive, the same answer for values that have
+not changed, an end, and no change to anything. `same` is an equivalence, and ends, wherever the
+`equals` it asks keep it. A value of the program's that a decoder compares with is the program's
+to keep as it was.
 
 A message writes each metadata value in its message form, which `messageForm` gives: the
 specification's forms for the types that have one, and for the values of the others that metadata

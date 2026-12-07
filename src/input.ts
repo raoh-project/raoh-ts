@@ -10,7 +10,7 @@
 
 import { Decimal } from "./decimal.ts";
 import { exactlyOf, madeHere, tagged } from "./copy.ts";
-import { GETTER, elementAt, entriesOf, entryOf, holds, isRecord, nameOf, ownProperties, ownProperty } from "./data.ts";
+import { GETTER, elementAt, entriesOf, entryOf, holds, isMap, isRecord, nameOf, ownProperties, ownProperty } from "./data.ts";
 
 /** A number of the input model: the text it is written with. */
 export class JsonNumber {
@@ -103,7 +103,7 @@ export function kindOf(value: unknown): Kind {
       if (Array.isArray(value)) {
         return "array";
       }
-      if (value instanceof Map || isRecord(value)) {
+      if (isMap(value) || isRecord(value)) {
         return "object";
       }
       throw new TypeError(`a ${nameOf(value)} is no value of the input model`);
@@ -219,7 +219,7 @@ export function lexemeOf(value: unknown): string | undefined {
  *   a getter
  */
 export function membersOf(value: object): [string, unknown][] {
-  const entries = value instanceof Map ? entriesOf(value as Map<unknown, unknown>) : ownProperties(value);
+  const entries = isMap(value) ? entriesOf(value) : ownProperties(value);
   const out: [string, unknown][] = [];
   for (const [name, member] of entries) {
     if (typeof name !== "string") {
@@ -238,8 +238,8 @@ export function membersOf(value: object): [string, unknown][] {
  * @throws {TypeError} for a member that is a getter
  */
 export function memberOf(value: object, name: string): unknown {
-  if (value instanceof Map) {
-    return entryOf(value as Map<unknown, unknown>, name);
+  if (isMap(value)) {
+    return entryOf(value, name);
   }
   return readable(ownProperty(value, name), `the member ${JSON.stringify(name)}`);
 }

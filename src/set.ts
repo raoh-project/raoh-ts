@@ -1,7 +1,7 @@
 // A set of values compared as the value model compares them.
 
 import { Comparison, includesSame, keyOf, same } from "./meta.ts";
-import { madeHere, ofThisCopy, tagged } from "./copy.ts";
+import { madeHere, ofThisCopy, privately, tagged, token } from "./copy.ts";
 
 /** Reads the members a `ValueSet` holds; the class hands it over in its static block. */
 let membersIn: (set: ValueSet<unknown>) => readonly unknown[];
@@ -16,7 +16,9 @@ export class ValueSet<E> implements Iterable<E> {
   readonly #members: readonly E[];
   readonly #keys: ReadonlySet<string>;
 
-  private constructor(members: readonly E[], keys: ReadonlySet<string>) {
+  /** Takes what {@link of} made of the values, which nothing else holds. */
+  private constructor(given: typeof token, members: readonly E[], keys: ReadonlySet<string>) {
+    privately(given, "ValueSet", "ValueSet.of");
     this.#members = members;
     this.#keys = keys;
     madeHere(this);
@@ -39,7 +41,7 @@ export class ValueSet<E> implements Iterable<E> {
       }
       members.push(value);
     }
-    return new ValueSet(Object.freeze(members), keys);
+    return new ValueSet(token, Object.freeze(members), keys);
   }
 
   static {
@@ -68,7 +70,7 @@ export class ValueSet<E> implements Iterable<E> {
 
   /** Whether the two sets have the same members. */
   equals(other: unknown): boolean {
-    return ofThisCopy(other, ValueSet, "ValueSet") && same(this, other);
+    return ofThisCopy(this, ValueSet, "ValueSet") && ofThisCopy(other, ValueSet, "ValueSet") && same(this, other);
   }
 
   toJSON(): readonly E[] {

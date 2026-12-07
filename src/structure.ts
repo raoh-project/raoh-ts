@@ -6,8 +6,8 @@ import { Chain, Decoder, type Run, decoder } from "./decoder.ts";
 import { elementsOf, isObject, kindOf, memberOf, membersOf } from "./input.ts";
 import { Issue, Issues, type Result, failed, ok } from "./issue.ts";
 import { GETTER, elementAt, ownProperties } from "./data.ts";
-import { Comparison, compareCodePoints, includesSame, keyOf } from "./meta.ts";
-import { fixed } from "./metadata.ts";
+import { type Comparand, Comparison, comparand, compareCodePoints, includesSame, keyOf } from "./meta.ts";
+import { described, describedMeta } from "./metadata.ts";
 import type { Path } from "./path.ts";
 import { string } from "./scalars.ts";
 import { ValueSet } from "./set.ts";
@@ -41,6 +41,12 @@ function gathered<T>(results: readonly Result<T>[]): Result<T[]> {
 }
 
 /** A decoder of lists, with the operations on lists. */
+/** An element a list decoder is to find: what it compares with, and what its issue says. */
+interface Required {
+  readonly compared: Comparand;
+  readonly expected: unknown;
+}
+
 export class ListDecoder<E> extends Chain<E[]> {
   readonly #element: Decoder<E>;
 
@@ -99,48 +105,61 @@ export class ListDecoder<E> extends Chain<E[]> {
     return this.check((list) => {
       const duplicates = duplicatesIn(list);
       return duplicates.length > 0
-        ? new Issue("duplicate_element", { meta: { duplicates: duplicates.map((d) => this.#element.metaValue(d)) } })
+        ? new Issue("duplicate_element", { meta: describedMeta({ duplicates: duplicates.map((d) => this.#element.metaValue(d)) }) })
         : undefined;
     }, message);
   }
 
   /**
    * Gives `missing_element` unless `element` occurs, compared as the value model compares them.
-   * A value of the model is copied when the decoder is made, so changing it afterwards changes
-   * neither what is required nor what the issue says is.
+   * What is compared with and what the issue says are both fixed when the decoder is made, each
+   * from `element` as it is then, so changing it afterwards changes neither.
    */
   contains(element: E, message?: string): this {
-    const required = fixed(element);
+    const { compared, expected } = this.#required(element, "the element contains requires");
     return this.check(
-      (list) =>
-        includesSame(list, required)
-          ? undefined
-          : new Issue("missing_element", { meta: { expected: this.#element.metaValue(required) } }),
+      (list) => (includesSame(list, compared) ? undefined : new Issue("missing_element", { meta: describedMeta({ expected }) })),
       message,
     );
   }
 
   /**
    * Gives `missing_elements` unless every element of `elements` occurs; `missing` lists, in the
-   * order given, each that does not, as many times as it was given. The elements are copied when
-   * the decoder is made, as {@link contains} copies its one.
+   * order given, each that does not, as many times as it was given. Each element is fixed when the
+   * decoder is made, as {@link contains} fixes its one.
    */
   containsAll(elements: readonly E[], message?: string): this {
-    const required: E[] = [];
+    const required: Required[] = [];
     for (let i = 0; i < elements.length; i += 1) {
-      required.push(fixed(elementAt(elements, i) as E));
+      required.push(this.#required(elementAt(elements, i), `the element containsAll requires at ${i}`));
     }
     if (required.length === 0) {
       throw new RangeError("containsAll takes at least one element");
     }
     return this.check((list) => {
       const comparison = new Comparison();
-      const missing = required.filter((element) => !list.some((each) => comparison.same(each, element)));
-      const held = (values: readonly E[]) => values.map((value) => this.#element.metaValue(value));
+      const missing = required.filter(({ compared }) => !list.some((each) => comparison.same(each, compared)));
       return missing.length > 0
-        ? new Issue("missing_elements", { meta: { expected: held(required), missing: held(missing) } })
+        ? new Issue("missing_elements", {
+          meta: describedMeta({ expected: required.map((r) => r.expected), missing: missing.map((r) => r.expected) }),
+        })
         : undefined;
     }, message);
+  }
+
+  /**
+   * `element`, a value the decoder is to find, fixed twice over where it is given, since a value is
+   * compared and described by two different questions: as {@link same} compares it, and as this
+   * decoder's {@link Decoder.metaValue} says it in an issue, which is handed `element` itself, a value
+   * of the type it takes.
+   *
+   * @throws {TypeError} where `element` is a getter
+   */
+  #required(element: unknown, what: string): Required {
+    if (element === GETTER) {
+      throw new TypeError(`${what} is a getter, which is code and no element`);
+    }
+    return { compared: comparand(element), expected: described(this.#element.metaValue(element as E)) };
   }
 
   /** A decoder giving the set of the elements, compared as the value model compares them. */
@@ -546,6 +565,6 @@ export function oneOf<const D extends readonly Decoder<unknown>[]>(...candidates
       }
       failures.push({ candidate: index, issues: read.issues });
     }
-    return failed(new Issue("one_of_failed", { meta: { candidates: failures } }).under(path));
+    return failed(new Issue("one_of_failed", { meta: describedMeta({ candidates: failures }) }).under(path));
   });
 }

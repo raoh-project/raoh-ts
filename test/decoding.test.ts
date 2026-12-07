@@ -286,9 +286,12 @@ test("refuses a value another copy of the library made, where it would otherwise
   // A copy's own values are its own.
   assert.equal(other.stringify(theirs), "[1.50]");
   // Where a value is only described, one of another copy is named by its class, as a value
-  // outside the model is.
-  assert.equal(messageForm(other.Decimal.of(1)), "<Decimal>");
-  const described = list(decoder(() => ok(other.Decimal.of(1)))).unique().decode([1, 2]);
+  // outside the model is; and it is compared as itself alone, since this copy runs none of
+  // another copy's methods on what it did not make.
+  const theirDecimal = other.Decimal.of(1);
+  assert.equal(messageForm(theirDecimal), "<Decimal>");
+  assert.equal(list(decoder(() => ok(other.Decimal.of(1)))).unique().decode([1, 2]).issues, undefined);
+  const described = list(decoder(() => ok(theirDecimal))).unique().decode([1, 2]);
   assert.deepEqual(described.issues?.list[0]?.meta.duplicates, ["Decimal"]);
 });
 

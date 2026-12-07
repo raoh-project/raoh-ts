@@ -3,8 +3,10 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { comparand } from "../src/meta.ts";
 import {
   Decimal,
+  Decoder,
   Float,
   Issue,
   Issues,
@@ -23,6 +25,7 @@ import {
   messageForm,
   ok,
   oneOf,
+  type Result,
   same,
   string,
 } from "../src/index.ts";
@@ -155,7 +158,8 @@ test("compares a value that holds itself or nests without bound as itself alone,
 
   const repeated = list(int().map(() => value)).unique().decode([1, 2]);
   assert.equal(repeated.issues?.list[0]?.code, "duplicate_element");
-  assert.equal(repeated.issues?.list[0]?.message(), "must not contain duplicates: [{self: Object}]");
+  // A value that holds itself is named whole, wherever it is reached.
+  assert.equal(repeated.issues?.list[0]?.message(), "must not contain duplicates: [Object]");
   assert.equal(list(int().map(() => ({ ...value }))).unique().decode([1, 2]).issues, undefined);
 });
 
@@ -209,19 +213,10 @@ test("reads a value of the library's only where its own constructor made it, and
       return never();
     }
   }
-  // Path's constructor is private in TypeScript only: plain JavaScript can extend it.
-  const AnyPath = Path as unknown as new () => Path;
-  class Elsewhere extends AnyPath {
-    override toString(): string {
-      return never();
-    }
-  }
   const loud = new Loud("required", { path: ["a"] });
   const nested = new Issue("one_of_failed", { meta: { candidates: [{ candidate: 0, issues: new Issues([loud]) }] } });
   assert.match(JSON.stringify(nested), /"candidates":\[\{"candidate":0,"issues":\[\{"path":"\/a","code":"required"/);
   assert.equal(nested.message(Messages.english.withOverrides({ one_of_failed: "{candidates}" })), "[{candidate: 0, issues: [/a required]}]");
-  const placed = new Issue("required", { path: new Elsewhere() });
-  assert.equal(JSON.stringify(placed).includes('"path":""'), true);
 
   // A decoder that hands over such issues gives one_of_failed all the same.
   const loudly = decoder(() => failed(new Loud("custom")));
@@ -256,16 +251,190 @@ test("reads what a decoder is configured with once, where it is made", () => {
   assert.throws(() => string().date().before(Object.create(LocalDate.prototype) as LocalDate), TypeError);
 });
 
-test("describes a value as deep as the bound in an issue that holds it a level further down", () => {
+/** How many levels a JSON text nests, read from its text. */
+function nesting(json: string): number {
+  let depth = 0;
+  let most = 0;
+  let quoted = false;
+  for (let i = 0; i < json.length; i += 1) {
+    const c = json[i];
+    if (quoted) {
+      if (c === "\\") {
+        i += 1;
+      } else if (c === '"') {
+        quoted = false;
+      }
+    } else if (c === '"') {
+      quoted = true;
+    } else if (c === "[" || c === "{") {
+      depth += 1;
+      most = Math.max(most, depth);
+    } else if (c === "]" || c === "}") {
+      depth -= 1;
+    }
+  }
+  return most;
+}
+
+/** `levels` lists, each holding the next, around 0. */
+function nested(levels: number): unknown {
   let value: unknown = 0;
-  for (let i = 0; i < 1000; i += 1) {
+  for (let i = 0; i < levels; i += 1) {
     value = [value];
   }
-  const read = list(decoder(() => ok(0 as unknown))).contains(value).decode([]);
-  assert.equal(read.issues?.list[0]?.code, "missing_element");
-  assert.doesNotThrow(() => JSON.stringify(read.issues));
-  const twice = list(decoder(() => ok(value))).unique().decode([1, 2]);
-  assert.equal(twice.issues?.list[0]?.code, "duplicate_element");
+  return value;
+}
+
+test("keeps the JSON of every issue within the bound, whatever it is made of", () => {
+  // Metadata made of the metadata of issues made already, each held and not read again.
+  let meta: Readonly<Record<string, unknown>> = {};
+  let made = 0;
+  assert.throws(() => {
+    for (; made < 20_000; made += 1) {
+      meta = new Issue("custom", { meta: { previous: meta } }).meta;
+    }
+  }, { name: "TypeError", message: /1000 levels/ });
+  assert.ok(made < 1000);
+  assert.ok(nesting(JSON.stringify(new Issue("custom", { meta }))) <= 1001);
+
+  // A value that holds one value in many places is read once, and its JSON writes it at each.
+  let shared: unknown = { leaf: 1 };
+  for (let i = 0; i < 40; i += 1) {
+    shared = { left: shared, right: shared };
+  }
+  assert.throws(() => new Issue("custom", { meta: { shared } }), { name: "TypeError", message: /1000000 values/ });
+  let composed: Readonly<Record<string, unknown>> = {};
+  assert.throws(() => {
+    for (let i = 0; i < 40; i += 1) {
+      composed = new Issue("custom", { meta: { left: composed, right: composed } }).meta;
+    }
+  }, { name: "TypeError", message: /1000000 values/ });
+
+  // What a decoder makes of an input is held within the bound, and never thrown: the candidates of
+  // a one_of_failed nested in the candidates of another, as deep as the input.
+  const tree: Decoder<unknown> = oneOf(int(), list(decoder((input, path) => tree.decodeAt(input, path))));
+  let input: unknown = "leaf";
+  for (let i = 0; i < 400; i += 1) {
+    input = [input];
+  }
+  const read = tree.decode(input);
+  assert.equal(read.issues?.list[0]?.code, "one_of_failed");
+  assert.ok(nesting(JSON.stringify(read.issues)) <= 1002);
+  const described = list(decoder(() => ok(shared))).unique().decode([1, 2]);
+  assert.equal(described.issues?.list[0]?.code, "duplicate_element");
+  assert.ok(JSON.stringify(described.issues).length < 100_000_000);
+});
+
+test("describes a value by what it is, wherever its parts are reached and in whatever order", () => {
+  const describe = (value: unknown) => decoder(() => ok(value)).metaValue(value) as Record<string, unknown>;
+  // The same part, held near the top and deeper down: it is held whole, or named, by what it is.
+  const deep = nested(998);
+  for (const value of [{ near: deep, far: { down: deep } }, { far: { down: deep }, near: deep }]) {
+    const held = describe(value);
+    assert.ok(Array.isArray(held.near));
+    assert.deepEqual(held.far, { down: held.near });
+  }
+  const deeper = nested(999);
+  for (const value of [{ near: deeper, far: { down: deeper } }, { far: { down: deeper }, near: deeper }]) {
+    const held = describe(value);
+    assert.ok(Array.isArray(held.near));
+    assert.equal(held.far, "Object");
+  }
+  // A part too deep is named whole, not cut wherever its depth comes to a multiple of the bound.
+  assert.equal(describe({ part: nested(1500) }).part, "Array");
+
+  // A value that holds itself is named, and so is each value with it in a cycle, from wherever it
+  // is reached; what holds the cycle is held.
+  const a: Record<string, unknown> = { name: "a" };
+  const b: Record<string, unknown> = { name: "b", a };
+  a.b = b;
+  assert.deepEqual(describe({ first: a, second: b, outside: { a } }), { first: "Object", second: "Object", outside: { a: "Object" } });
+  assert.deepEqual(describe({ second: b, first: a }), { second: "Object", first: "Object" });
+
+  // A set of members named alike is held as a list, since two members named alike are two.
+  class Product {
+    readonly id: number;
+    constructor(id: number) {
+      this.id = id;
+    }
+  }
+  const products = new Set([new Product(1), new Product(2)]);
+  assert.deepEqual(describe({ products }).products, ["Product", "Product"]);
+  assert.ok(describe({ set: new Set([1, 2]) }).set instanceof ValueSet);
+});
+
+test("compares with a value as it was when the decoder was made, and hands Decoder.metaValue the value itself", () => {
+  // A decoder whose values are maps, and which says one in an issue through what a map offers.
+  const asked: unknown[] = [];
+  class Entries extends Decoder<Map<string, number>> {
+    decodeAt(input: unknown): Result<Map<string, number>> {
+      return ok(new Map(Object.entries(input as Record<string, number>)));
+    }
+    override metaValue(value: Map<string, number>): unknown {
+      asked.push(value);
+      return Object.fromEntries(value.entries());
+    }
+  }
+  const required = new Map([["a", 1]]);
+  const listing = list(new Entries()).contains(required);
+  required.set("a", 2);
+  assert.ok(asked.every((value) => value instanceof Map));
+  assert.equal(listing.decode([{ a: 1 }]).issues, undefined);
+  assert.deepEqual(listing.decode([{ a: 2 }]).issues?.list[0]?.meta.expected, { a: 1 });
+
+  // A record holding a value of the program's: the record is fixed, and the value is the
+  // program's, compared by its equals.
+  class ProductId {
+    readonly value: number;
+    constructor(value: number) {
+      this.value = value;
+    }
+    equals(other: unknown): boolean {
+      return other instanceof ProductId && this.value === other.value;
+    }
+  }
+  const line = { id: new ProductId(1), quantity: 1 };
+  const order = list(decoder((input) => ok(input))).contains(line);
+  line.quantity = 2;
+  assert.equal(order.decode([{ id: new ProductId(1), quantity: 1 }]).issues, undefined);
+  assert.equal(order.decode([{ id: new ProductId(1), quantity: 2 }]).issues?.list[0]?.code, "missing_element");
+});
+
+test("compares a fixed value as the value it was fixed from", () => {
+  const values = corpus();
+  values.forEach((a, i) => {
+    const fixed = comparand(a);
+    values.forEach((b, j) => {
+      assert.equal(same(fixed, b), same(a, b), `${i}, ${j}`);
+    });
+  });
+});
+
+test("makes a value of the library's only through what checks it, and compares one it did not make as itself alone", () => {
+  assert.throws(() => Reflect.construct(Path, [Path.ROOT, "\ud800"]), TypeError);
+  assert.throws(() => Reflect.construct(ValueSet, [[1], new Set()]), TypeError);
+  assert.throws(() => Reflect.construct(Messages, [new Map(), undefined]), TypeError);
+  const AnyPath = Path as unknown as new () => Path;
+  class Elsewhere extends AnyPath {}
+  assert.throws(() => new Elsewhere(), TypeError);
+
+  const a = Object.create(ValueSet.prototype) as ValueSet<unknown>;
+  const b = Object.create(ValueSet.prototype) as ValueSet<unknown>;
+  assert.equal(same(a, b), false);
+  assert.equal(same(a, a), true);
+  assert.throws(() => a.equals(b), TypeError);
+  assert.equal(same(Path.of("a"), Path.of("a")), true);
+  assert.equal(same(Path.of("a"), 1), false);
+  assert.equal(same(Path.of("a"), Object.create(Path.prototype)), false);
+
+  // A Map and a Set are what JavaScript holds as one, not what has their prototype.
+  const map = Object.create(Map.prototype) as Map<unknown, unknown>;
+  const set = Object.create(Set.prototype) as Set<unknown>;
+  assert.equal(messageForm(map), "<Map>");
+  assert.equal(messageForm(set), "<Set>");
+  assert.equal(same(map, set), false);
+  assert.throws(() => new Issue("custom", { meta: { map } }), { name: "TypeError", message: /does not hold/ });
+  assert.throws(() => string().decode(map), { name: "TypeError", message: /no value of the input model/ });
 });
 
 test("writes a message no further than it stops, however much the value holds", () => {

@@ -8,7 +8,7 @@ import { inWords } from "./data.ts";
 import { kindOf, lexemeOf } from "./input.ts";
 import { Issue, type Result, failed, ok } from "./issue.ts";
 import { compareValues, includesSame, messageForm } from "./meta.ts";
-import { admittedValue } from "./metadata.ts";
+import { admittedScalar, admittedValue } from "./metadata.ts";
 import { type Form, isWhiteSpace, lowercase, normalize, readPattern, uppercase } from "@raoh/notation-199x";
 import { Instant, LocalDate, LocalDateTime, LocalTime, OffsetDateTime, type Temporal } from "./temporal.ts";
 import { isCuid, isEmail, isIpv4, isIpv6, isUlid, isUuid, uriParts } from "./text.ts";
@@ -362,13 +362,13 @@ function trimmed(s: string): string {
 export class TemporalDecoder<T extends Temporal> extends Chain<T> {
   /** Gives `out_of_range.before` unless the value is strictly before `bound`. */
   before(given: T, message?: string): this {
-    const bound = admittedValue(given, "the bound") as T;
+    const bound = admittedScalar(given, "the bound");
     return this.check((value) => (chronology(value, bound) < 0 ? undefined : outOfRange("before", { before: bound, actual: value })), message);
   }
 
   /** Gives `out_of_range.after` unless the value is strictly after `bound`. */
   after(given: T, message?: string): this {
-    const bound = admittedValue(given, "the bound") as T;
+    const bound = admittedScalar(given, "the bound");
     return this.check((value) => (chronology(value, bound) > 0 ? undefined : outOfRange("after", { after: bound, actual: value })), message);
   }
 
@@ -377,8 +377,8 @@ export class TemporalDecoder<T extends Temporal> extends Chain<T> {
    * mistake in the program and throws a `RangeError` when the decoder is made.
    */
   between(start: T, end: T, message?: string): this {
-    const from = admittedValue(start, "the start of a period") as T;
-    const to = admittedValue(end, "the end of a period") as T;
+    const from = admittedScalar(start, "the start of a period");
+    const to = admittedScalar(end, "the end of a period");
     if (chronology(from, to) > 0) {
       throw new RangeError(`the start of a period, ${messageForm(from)}, is after its end, ${messageForm(to)}`);
     }
@@ -435,7 +435,7 @@ export abstract class BoundedDecoder<T> extends Chain<T> {
    * would refuse it.
    */
   #bound(value: T, what: string): { readonly value: T; readonly meta: unknown } {
-    const kept = admittedValue(value, what) as T;
+    const kept = admittedScalar(value, what);
     return { value: kept, meta: admittedValue(this.arithmetic.meta(kept), what) };
   }
 

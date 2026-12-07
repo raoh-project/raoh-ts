@@ -1,6 +1,6 @@
 // Where in the input an issue is.
 
-import { isExactly, madeHere, ofThisCopy, tagged } from "./copy.ts";
+import { madeHere, ofThisCopy, privately, tagged, token } from "./copy.ts";
 import { text } from "./arguments.ts";
 import { inWords } from "./data.ts";
 
@@ -21,12 +21,14 @@ export type Segment = string;
  */
 export class Path {
   /** The input itself. */
-  static readonly ROOT: Path = new Path(undefined, undefined);
+  static readonly ROOT: Path = new Path(token, undefined, undefined);
 
   readonly #parent: Path | undefined;
   readonly #segment: Segment | undefined;
 
-  private constructor(parent: Path | undefined, segment: Segment | undefined) {
+  /** Takes a parent this library made and a segment {@link child} checked. */
+  private constructor(given: typeof token, parent: Path | undefined, segment: Segment | undefined) {
+    privately(given, "Path", "Path.of, Path.parse or child");
     this.#parent = parent;
     this.#segment = segment;
     madeHere(this);
@@ -80,9 +82,9 @@ export class Path {
       if (!(Number.isSafeInteger(segment) && segment >= 0)) {
         throw new RangeError(`${segment} is not an array index`);
       }
-      return new Path(this, String(segment));
+      return new Path(token, this, String(segment));
     }
-    return new Path(this, text(segment, "a path segment"));
+    return new Path(token, this, text(segment, "a path segment"));
   }
 
   /** `relative`, read as starting where this path ends. */
@@ -140,22 +142,15 @@ export class Path {
 }
 
 /**
- * The path an issue holds for `given`: a path this library made, its segments, or the segments of
- * an instance of a class that extends `Path`, read by `Path`'s own code, since what an issue says
- * is written by the library's code alone.
+ * The path an issue holds for `given`: a path this library made, or the path of its segments. No
+ * class extends `Path`, whose constructor only this library calls, so a path this library made is
+ * one `Path` itself made.
  *
- * @throws {TypeError} where `given` is a path another copy of the library made
+ * @throws {TypeError} where `given` carries the name of a path and this copy did not make it
  */
 export function heldPath(given: Path | readonly (string | number)[]): Path {
-  if (isExactly(given, Path)) {
-    return given;
-  }
-  return ofThisCopy(given, Path, "Path")
-    ? Path.of(...segmentsOf.call(given))
-    : Path.of(...(given as readonly (string | number)[]));
+  return ofThisCopy(given, Path, "Path") ? given : Path.of(...(given as readonly (string | number)[]));
 }
-
-const segmentsOf = Path.prototype.segments;
 
 /** `path`, refused where another copy of the library made it. */
 function thisCopys(path: Path): void {
