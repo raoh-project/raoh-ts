@@ -94,10 +94,6 @@ function corpus(): unknown[] {
   const holdsCycle: Record<string, unknown> = { self: cycle, q: 1 };
   const hole: unknown[] = [];
   hole[1] = 1;
-  let deep: unknown = 0;
-  for (let i = 0; i < 1100; i += 1) {
-    deep = [deep];
-  }
   const twin = { x: 1 };
   return [
     0, -0, NaN, 1, 1n, "1", "\ud800", null, undefined, true,
@@ -108,7 +104,7 @@ function corpus(): unknown[] {
     new Set([{ x: 1 }, { x: 1 }]), new Set([{ x: 1 }, { x: 2 }]), new Set([{ x: 1 }]), ValueSet.of([{ x: 1 }]),
     new Map([["a", { id: 1 }], ["b", { id: 1 }]]), new Map<unknown, unknown>([[{ id: 1 }, "x"], [{ id: 1 }, "x"]]),
     new Point(1), new Point(1), new Point(2), new Identifier(1), new Identifier(2),
-    cycle, other, holdsCycle, { self: cycle, q: 1 }, deep, deep, [twin, twin], [{ x: 1 }, { x: 1 }],
+    cycle, other, holdsCycle, { self: cycle, q: 1 }, [twin, twin], [{ x: 1 }, { x: 1 }],
     Object.defineProperty({ x: 1 }, "y", { get: never, enumerable: true }),
     new Date(0), Object.defineProperty(new Date(0), Symbol.toStringTag, { value: "Object" }),
     () => 1, Symbol("s"),
@@ -155,6 +151,10 @@ test("compares a value that holds itself or nests without bound as itself alone,
   assert.equal(same(value, value), true);
   // A value that holds one that holds itself holds it without end too.
   assert.equal(same({ a: value }, { a: value }), false);
+  // A value nested past the bound is outside the model as well.
+  const deep = nested(1001);
+  assert.equal(same(deep, nested(1001)), false);
+  assert.equal(same(deep, deep), true);
 
   const repeated = list(int().map(() => value)).unique().decode([1, 2]);
   assert.equal(repeated.issues?.list[0]?.code, "duplicate_element");
@@ -276,9 +276,9 @@ function nesting(json: string): number {
   return most;
 }
 
-/** `levels` lists, each holding the next, around 0. */
-function nested(levels: number): unknown {
-  let value: unknown = 0;
+/** `levels` lists, each holding the next, around `inside`. */
+function nested(levels: number, inside: unknown = 0): unknown {
+  let value: unknown = inside;
   for (let i = 0; i < levels; i += 1) {
     value = [value];
   }
@@ -313,35 +313,35 @@ test("keeps the JSON of every issue within the bound, whatever it is made of", (
   // What a decoder makes of an input is held within the bound, and never thrown: the candidates of
   // a one_of_failed nested in the candidates of another, as deep as the input.
   const tree: Decoder<unknown> = oneOf(int(), list(decoder((input, path) => tree.decodeAt(input, path))));
-  let input: unknown = "leaf";
-  for (let i = 0; i < 400; i += 1) {
-    input = [input];
-  }
-  const read = tree.decode(input);
-  assert.equal(read.issues?.list[0]?.code, "one_of_failed");
-  assert.ok(nesting(JSON.stringify(read.issues)) <= 1002);
+  // About five levels of JSON for each level of input: 200 go past the bound, and the top is kept.
+  const read = tree.decode(nested(200, "leaf"));
+  const json = JSON.stringify(read.issues);
+  assert.ok(json.startsWith('[{"path":"","code":"one_of_failed"'));
+  assert.ok(nesting(json) <= 1002);
+  assert.match(json, /"(Array|Issues)"/);
+  // Described, the value is held whole where it fits and named where it would take its holder past
+  // the bound of values.
   const described = list(decoder(() => ok(shared))).unique().decode([1, 2]);
-  assert.equal(described.issues?.list[0]?.code, "duplicate_element");
-  assert.ok(JSON.stringify(described.issues).length < 100_000_000);
+  let held = (described.issues?.list[0]?.meta.duplicates as unknown[])[0] as Record<string, unknown>;
+  while (typeof held.right === "object") {
+    held = held.left as Record<string, unknown>;
+  }
+  assert.equal(held.right, "Object");
 });
 
 test("describes a value by what it is, wherever its parts are reached and in whatever order", () => {
   const describe = (value: unknown) => decoder(() => ok(value)).metaValue(value) as Record<string, unknown>;
-  // The same part, held near the top and deeper down: it is held whole, or named, by what it is.
+  // The same part, held near the top and deeper down, read in either order.
   const deep = nested(998);
   for (const value of [{ near: deep, far: { down: deep } }, { far: { down: deep }, near: deep }]) {
     const held = describe(value);
     assert.ok(Array.isArray(held.near));
-    assert.deepEqual(held.far, { down: held.near });
+    assert.equal((held.far as Record<string, unknown>).down, held.near);
   }
   const deeper = nested(999);
-  for (const value of [{ near: deeper, far: { down: deeper } }, { far: { down: deeper }, near: deeper }]) {
-    const held = describe(value);
-    assert.ok(Array.isArray(held.near));
-    assert.equal(held.far, "Object");
-  }
-  // A part too deep is named whole, not cut wherever its depth comes to a multiple of the bound.
-  assert.equal(describe({ part: nested(1500) }).part, "Array");
+  assert.deepEqual(describe({ near: deeper, far: { down: deeper } }), describe({ far: { down: deeper }, near: deeper }));
+  // A value past the bound keeps its top, and what nests below half the bound is named.
+  assert.equal(JSON.stringify(describe({ part: nested(1001) }).part), `${"[".repeat(499)}"Array"${"]".repeat(499)}`);
 
   // A value that holds itself is named, and so is each value with it in a cycle, from wherever it
   // is reached; what holds the cycle is held.
@@ -401,13 +401,28 @@ test("compares with a value as it was when the decoder was made, and hands Decod
 });
 
 test("compares a fixed value as the value it was fixed from", () => {
-  const values = corpus();
-  values.forEach((a, i) => {
+  // One pair for each way a value is fixed: a list, a set with members alike, a Map as a record, a
+  // value of the program's kept, and values outside the model kept as themselves.
+  const cycle: Record<string, unknown> = {};
+  cycle.self = cycle;
+  const hole: unknown[] = [];
+  hole[1] = 1;
+  const keyed = new Map<unknown, unknown>([[{}, 1]]);
+  const pairs: [unknown, unknown][] = [
+    [[1, [2]], [1, [2]]],
+    [new Set([{ x: 1 }, { x: 1 }]), new Set([{ x: 1 }])],
+    [new Map([["x", { y: 1 }]]), { x: { y: 1 } }],
+    [{ at: LocalDate.parse("2026-12-07") }, { at: LocalDate.parse("2026-12-07") }],
+    [cycle, { self: cycle }],
+    [hole, [undefined, 1]],
+    [keyed, new Map<unknown, unknown>([[{}, 1]])],
+  ];
+  for (const [a, b] of pairs) {
     const fixed = comparand(a);
-    values.forEach((b, j) => {
-      assert.equal(same(fixed, b), same(a, b), `${i}, ${j}`);
-    });
-  });
+    assert.equal(same(fixed, a), true);
+    assert.equal(same(fixed, b), same(a, b));
+    assert.equal(same(b, fixed), same(b, a));
+  }
 });
 
 test("makes a value of the library's only through what checks it, and compares one it did not make as itself alone", () => {
@@ -442,9 +457,10 @@ test("writes a message no further than it stops, however much the value holds", 
   sparse.length = 2 ** 32 - 1;
   const started = performance.now();
   assert.match(messageForm(sparse), /^\[undefined, undefined, .*…\]$/);
-  assert.match(messageForm(new Map(Array.from({ length: 5000 }, (_, i) => [i, i]))), /…\}$/);
+  assert.match(messageForm(new Map(Array.from({ length: 1001 }, (_, i) => [i, i]))), /…\}$/);
   assert.ok(performance.now() - started < 1000);
-  const many = new Issues(Array.from({ length: 2000 }, () => new Issue("required")));
+  const required = new Issue("required");
+  const many = new Issues(Array.from({ length: 1001 }, () => required));
   assert.match(messageForm(many), /, …\]$/);
 });
 

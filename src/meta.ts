@@ -199,22 +199,18 @@ export class Comparison {
     if (kind === undefined || !holdsOthers(kind)) {
       return kind;
     }
-    try {
-      const height = this.#height(value as object, kind, new Set());
-      return height === OUTSIDE || height === LEAF ? undefined : kind;
-    } catch (e) {
-      if (e !== TOO_DEEP) {
-        throw e;
-      }
+    const height = this.#height(value as object, kind, new Set());
+    if (height === TOO_DEEP) {
       this.#heights.set(value as object, OUTSIDE);
-      return undefined;
     }
+    return height === OUTSIDE || height === LEAF || height === TOO_DEEP ? undefined : kind;
   }
 
   /**
    * How deep `value` nests, a value that holds no list, set, map or record being 0; `OUTSIDE`
    * where it is outside the model, and where any value it holds is, since a value that holds one
-   * that nests without end nests without end itself.
+   * that nests without end nests without end itself; and `TOO_DEEP` where the walk went past the
+   * bound of depth, which only the value it began at is remembered as.
    */
   #height(value: object, kind: "list" | "set" | "map" | "record", path: Set<object>): number {
     const known = this.#heights.get(value);
@@ -228,7 +224,7 @@ export class Comparison {
     if (path.size >= DEPTH) {
       // The value the walk began at nests deeper than the bound. Those on the way may not, read
       // from where they are, so none is remembered but that one.
-      throw TOO_DEEP;
+      return TOO_DEEP;
     }
     const parts = partsOf(value, kind);
     if (parts === undefined) {
@@ -241,6 +237,9 @@ export class Comparison {
       const inner = metaKindOf(each);
       if (inner !== undefined && holdsOthers(inner)) {
         const below = this.#height(each as object, inner, path);
+        if (below === TOO_DEEP) {
+          return TOO_DEEP;
+        }
         if (below === OUTSIDE) {
           height = OUTSIDE;
           break;
@@ -299,8 +298,8 @@ const OUTSIDE = Number.POSITIVE_INFINITY;
  */
 const LEAF = -1;
 
-/** What a walk that went past the bound of depth throws back to where it began. */
-const TOO_DEEP: unique symbol = Symbol("too deep");
+/** The height a walk that went past the bound of depth gives back to where it began. */
+const TOO_DEEP = -2;
 
 function isMembers(kind: MetaKind): boolean {
   return kind === "map" || kind === "record";

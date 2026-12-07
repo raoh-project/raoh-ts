@@ -145,10 +145,13 @@ What a decoder decoded and puts in an issue, as `unique()` puts the duplicates a
 candidates' issues, is held as it is where it is such a value, and named where it is not, since a
 function given to the decoder may have made it anything: a value outside the model by its class
 (`Date`, `Point`); a list, set, map or record that holds itself, or is part of one that does, by
-its class, from wherever it is reached; and one whose JSON would go past the bounds, by its class.
-A part is held whole or named, by what the part is, so the same value is described the same way
-wherever it is reached. A set some member of which is named is held as a list, since two members
-named alike are still two. A decoder's issue is made whatever the input.
+its class, from wherever it is reached; and a part that would take the JSON past 1,000,000 values,
+by its class. A value whose JSON would nest past 1000 levels is held from the top to half of them,
+and what nests below is named: so the candidates of a `one_of_failed` keep the issues found first,
+and an issue made of such a value, as the next `one_of_failed` up is, nests past the bound again
+only after as many levels more. The same value is described the same way in whatever order its
+parts are read. A set some member of which is named is held as a list, since two members named
+alike are still two. A decoder's issue is made whatever the input.
 
 What a decoder is configured with is read once, where the decoder is made. A value it compares
 with, as `contains` and `containsAll` do, is fixed twice over there: once as `same` compares it,
