@@ -370,6 +370,11 @@ function cut(value: unknown, levels: number): Read {
   if (facts.height <= levels) {
     return { value, facts };
   }
+  // A scalar whose JSON nests, a float written as its tag, holds nothing to cut: it is named. That
+  // its JSON nests says nothing of what it is in JavaScript, where NaN is no object.
+  if (!holdsValues(value)) {
+    return namedRead(value);
+  }
   const known = cuts.get(value as object)?.get(levels);
   if (known !== undefined) {
     return known;
@@ -385,7 +390,7 @@ function cut(value: unknown, levels: number): Read {
 }
 
 function cutAnew(value: object, levels: number): Read {
-  const kind = metaKindOf(value) as MetaKind;
+  const kind = metaKindOf(value) as "issues" | Holder;
   if (kind === "issues") {
     if (levels < 3) {
       return { value: nameOf(value), facts: NAMED };
@@ -412,6 +417,12 @@ function cutAnew(value: object, levels: number): Read {
       ? [...eachOwnProperty(value)]
       : (kind === "set" ? valueSetMembers(value as ValueSet<unknown>) : (value as readonly unknown[])).map((each) => [undefined, each]);
   return copyOf(kind as Holder, members.map(([name, each]) => [name, cut(each, levels - 1)])) ?? namedRead(value);
+}
+
+/** Whether `value` is a list, set, map or record, or the issues of a `one_of_failed`: what holds values. */
+function holdsValues(value: unknown): boolean {
+  const kind = metaKindOf(value);
+  return kind !== undefined && (kind === "issues" || holdsOthers(kind));
 }
 
 /** `value` named in its place. */
@@ -481,7 +492,10 @@ class Reading {
   read(value: unknown, what: string): unknown {
     const leaf = this.#leaf(value, what);
     if (leaf !== undefined) {
-      return leaf.value;
+      // What is read without reading what it holds may still write past the bounds: the issues of a
+      // one_of_failed, each issue within them.
+      const made = cut(leaf.value, this.#levelsFor(leaf.facts, what));
+      return made.facts.size > SIZE ? nameOf(value) : made.value;
     }
     const root = this.#node(value as object, metaKindOf(value) as Holder, what);
     for (const { members, cyclic } of components(root, (node) => this.#reach(node))) {
@@ -500,17 +514,25 @@ class Reading {
     if (root.cyclic) {
       return nameOf(root.value);
     }
-    const whole = root.whole as Facts;
-    if (whole.height > HEIGHT) {
+    return this.cutNode(root, this.#levelsFor(root.whole as Facts, what)).value;
+  }
+
+  /**
+   * The levels a value read whole as `facts` says is held to, where it is the value read. A reading
+   * that admits refuses it past either bound, whether it was read here or held already, as the
+   * issues of a `one_of_failed` are. One that describes cuts a value past the bound of depth to half
+   * of it: an issue made of it, as one among the candidates of the next, then nests past the bound
+   * again only after as many levels more, and is cut again only then, not at each level it is made
+   * into.
+   */
+  #levelsFor(facts: Facts, what: string): number {
+    if (facts.height > HEIGHT) {
       this.#refuse(`${what} nests deeper than ${HEIGHT} levels as an issue writes it`);
     }
-    if (whole.size > SIZE) {
+    if (facts.size > SIZE) {
       this.#refuse(`${what} holds more than ${SIZE} values as an issue writes them`);
     }
-    // A value past the bound of depth is cut to half of it: an issue made of it, as one among the
-    // candidates of the next, then nests past the bound again only after as many levels more, and
-    // is cut again only then, not at each level it is made into.
-    return this.cutNode(root, whole.height > HEIGHT ? HEIGHT / 2 : HEIGHT).value;
+    return facts.height > HEIGHT ? HEIGHT / 2 : HEIGHT;
   }
 
   /**
@@ -525,7 +547,7 @@ class Reading {
     }
     const root = this.#nodes.get(meta) as Node;
     const members = root.parts.map(
-      (part): [string | undefined, Read] => [part.name, part.read?.facts.height === 0 ? part.read : namedRead(part.value)],
+      (part): [string | undefined, Read] => [part.name, part.read !== undefined && !holdsValues(part.value) ? part.read : namedRead(part.value)],
     );
     return (copyOf(root.kind, members) as Read).value as Readonly<Record<string, unknown>>;
   }

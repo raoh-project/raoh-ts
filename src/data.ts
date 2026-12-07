@@ -144,8 +144,17 @@ export function membersOfSet<E>(set: ReadonlySet<E>): E[] {
  * it.
  */
 export function toStringTagOf(value: object): unknown {
+  return inheritedProperty(value, Symbol.toStringTag);
+}
+
+/**
+ * The property `key` of `value`, own or inherited, as it is held: what it holds where it holds a
+ * value, {@link GETTER} where a getter computes it, and `undefined` where there is none. It runs no
+ * getter, where reading `value[key]` would.
+ */
+export function inheritedProperty(value: object, key: PropertyKey): unknown {
   for (let at: object | null = value; at !== null; at = Object.getPrototypeOf(at) as object | null) {
-    const found = Object.getOwnPropertyDescriptor(at, Symbol.toStringTag);
+    const found = Object.getOwnPropertyDescriptor(at, key);
     if (found !== undefined) {
       return "value" in found ? found.value : GETTER;
     }

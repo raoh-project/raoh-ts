@@ -189,7 +189,10 @@ constructor, refuses anything else with a `TypeError` before it asks it for anyt
 Comparing is another question: what the program's values mean is the program's to say. `same`,
 and so `unique`, `contains`, `containsAll` and `ValueSet`, compares two values of the model as the
 model does, a set by its members each counted once and a map by its members in any order, and a
-value outside it by the `equals` its class has, or as itself alone where it has none. A list,
+value outside it by the `equals` its class has, or as itself alone where it has none; a getter
+named `equals` is no such method, and is not run. Two values compared once are not compared again
+in the same run, whatever the answer, so values that share their parts are compared in time that
+grows with the parts, not with the places they are held. A list,
 set, map or record that holds itself or nests deeper than 1000 is outside the model, so a
 comparison always ends. Whether a value is in the model is told from the whole of what it holds,
 read once, so it does not depend on what was compared before it. A value that carries the name of one of this library's classes and that

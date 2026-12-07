@@ -5,7 +5,7 @@
 // comparing asks what the program says its values mean, and writing asks nothing of the program.
 
 import { Decimal } from "./decimal.ts";
-import { GETTER, elementAt, hasHole, inWords, nameOf } from "./data.ts";
+import { GETTER, elementAt, hasHole, inWords, inheritedProperty, nameOf } from "./data.ts";
 import { Float, compareFloats } from "./float.ts";
 import { type Issues, issuesOf } from "./issue.ts";
 import { type MetaKind, eachMember, eachSetMember, holdsOthers, lexemeText, metaKindOf, setMembers } from "./metadata.ts";
@@ -82,8 +82,14 @@ export function comparand(value: unknown): Comparand {
 export class Comparison {
   /** The height of each list, set, map and record read: `OUTSIDE` for one outside the model. */
   readonly #heights = new Map<object, number>();
-  /** The pairs of values of the model found to be the same. */
-  readonly #sameAs = new Map<object, Set<object>>();
+  /**
+   * Whether each pair of lists, sets, maps and records of the model compared is the same, whichever
+   * the answer: a value held in many places is compared with another once, however many times the
+   * question is asked again.
+   */
+  readonly #compared = new Map<object, Map<object, boolean>>();
+  /** The members of each set compared, each counted once. */
+  readonly #members = new Map<object, readonly unknown[]>();
   /** What {@link comparand} made of each value. */
   readonly #comparands = new Map<object, unknown>();
 
@@ -160,8 +166,9 @@ export class Comparison {
   }
 
   #sameHolders(a: object, b: object, kind: MetaKind, other: MetaKind): boolean {
-    if (this.#sameAs.get(a)?.has(b) === true) {
-      return true;
+    const known = this.#compared.get(a)?.get(b);
+    if (known !== undefined) {
+      return known;
     }
     let found: boolean;
     switch (kind) {
@@ -175,8 +182,8 @@ export class Comparison {
         break;
       }
       case "set": {
-        const x = this.#distinct(setMembers(a));
-        const y = this.#distinct(setMembers(b));
+        const x = this.#distinct(a);
+        const y = this.#distinct(b);
         found = x.length === y.length && x.every((member) => y.some((each) => this.same(member, each)));
         break;
       }
@@ -186,30 +193,33 @@ export class Comparison {
         found = x.length === y.size && x.every(([name, value]) => y.has(name) && this.same(value, y.get(name)));
       }
     }
-    if (found) {
-      this.#remember(a, b);
-      this.#remember(b, a);
-    }
+    this.#remember(a, b, found);
+    this.#remember(b, a, found);
     return found;
   }
 
-  #remember(a: object, b: object): void {
-    let known = this.#sameAs.get(a);
+  #remember(a: object, b: object, found: boolean): void {
+    let known = this.#compared.get(a);
     if (known === undefined) {
-      known = new Set();
-      this.#sameAs.set(a, known);
+      known = new Map();
+      this.#compared.set(a, known);
     }
-    known.add(b);
+    known.set(b, found);
   }
 
-  /** `members` with each kept the first time it occurs: a set of the model holds a value once. */
-  #distinct(members: readonly unknown[]): unknown[] {
+  /** The members of `set`, each kept the first time it occurs: a set of the model holds a value once. */
+  #distinct(set: object): readonly unknown[] {
+    const known = this.#members.get(set);
+    if (known !== undefined) {
+      return known;
+    }
     const out: unknown[] = [];
-    for (const member of members) {
+    for (const member of setMembers(set)) {
       if (!out.some((each) => this.same(each, member))) {
         out.push(member);
       }
     }
+    this.#members.set(set, out);
     return out;
   }
 
@@ -348,7 +358,9 @@ function ruleOf(value: unknown): Rule {
   if (owner === undefined && carriesLibraryTag(value)) {
     return ITSELF;
   }
-  const equals = (value as { equals?: unknown }).equals;
+  // `equals` is read as it is held, so a getter named so is not run: asking `equals` is the one
+  // code of the program's a comparison runs, and a getter is not that method.
+  const equals = inheritedProperty(value, "equals");
   return typeof equals === "function" ? { equals, owner } : ITSELF;
 }
 

@@ -115,9 +115,15 @@ function corpus(): unknown[] {
 test("compares by an equivalence: every value is itself, and every pair and chain agrees", () => {
   const values = corpus();
   const answers = values.map((a) => values.map((b) => same(a, b)));
+  // A value fixed to be compared with is compared as the value it was fixed from, on either side.
+  const fixed = values.map((value) => comparand(value));
+  const comparison = new Comparison();
   values.forEach((a, i) => {
     assert.equal(answers[i]?.[i], true, `reflexive at ${i}: ${messageForm(a)}`);
-    values.forEach((_, j) => {
+    values.forEach((b, j) => {
+      assert.equal(comparison.same(fixed[i], b), answers[i]?.[j], `fixed on the left at ${i}, ${j}`);
+      assert.equal(comparison.same(a, fixed[j]), answers[i]?.[j], `fixed on the right at ${i}, ${j}`);
+      assert.equal(comparison.same(fixed[i], fixed[j]), answers[i]?.[j], `fixed on both sides at ${i}, ${j}`);
       assert.equal(answers[i]?.[j], answers[j]?.[i], `symmetric at ${i}, ${j}`);
       if (answers[i]?.[j] === true) {
         values.forEach((_, k) => {
@@ -141,6 +147,25 @@ test("compares sets and maps of the model by their members, each counted once", 
   const keyed = new Map<unknown, unknown>([[{ id: 1 }, "x"], [{ id: 1 }, "x"]]);
   assert.equal(same(keyed, new Map<unknown, unknown>([[{ id: 1 }, "x"], [{ id: 2 }, "y"]])), false);
   assert.equal(same(keyed, keyed), true);
+
+  // Two values that share their parts are compared once for each pair of parts, whichever the
+  // answer: twenty levels of sets, each holding the level below twice.
+  let asked = 0;
+  class Leaf {
+    equals(other: unknown): boolean {
+      asked += 1;
+      return other === this;
+    }
+  }
+  const shared = (leaf: Leaf) => {
+    let value: unknown = leaf;
+    for (let i = 0; i < 20; i += 1) {
+      value = new Set([[value, 0], [value, 1]]);
+    }
+    return value;
+  };
+  assert.equal(same(shared(new Leaf()), shared(new Leaf())), false);
+  assert.ok(asked <= 2, `asked ${asked} times`);
 });
 
 test("compares a value that holds itself or nests without bound as itself alone, and still reports it", () => {
@@ -192,6 +217,13 @@ test("asks the program what its own values mean, and only that", () => {
     }
   }
   assert.equal(same(new Identifier(1), new Identifier(2)), false);
+  // A getter named equals is no method of the program's to ask, and is not run.
+  class Posing {
+    get equals(): never {
+      return never();
+    }
+  }
+  assert.equal(same(new Posing(), new Posing()), false);
 });
 
 test("reads a value of the library's only where its own constructor made it, and runs none of the program's code", () => {
@@ -334,6 +366,12 @@ test("keeps the JSON of every issue within the bound, whatever it is made of", (
   }
   assert.equal(held.right, "Object");
 
+  // Issues read whole, as one value, are held within the bound too: an issue at the bound nested
+  // in a list of issues goes past it, and is cut.
+  const atTheBound = new Issues([new Issue("custom", { meta: { v: nested(999) } })]);
+  const issuesHeld = decoder(() => ok(atTheBound)).metaValue(atTheBound);
+  assert.doesNotThrow(() => new Issue("custom", { meta: { v: issuesHeld } }));
+
   // A float JSON cannot carry as a number is written as an object of its tag, a level deeper.
   assert.doesNotThrow(() => new Issue("custom", { meta: { v: nested(999, 0) } }));
   assert.throws(() => new Issue("custom", { meta: { v: nested(999, Number.NaN) } }), { name: "TypeError", message: /1000 levels/ });
@@ -364,6 +402,12 @@ test("describes a value by what it is, wherever its parts are reached and in wha
   assert.deepEqual(describe({ near: deeper, far: { down: deeper } }), describe({ far: { down: deeper }, near: deeper }));
   // A value past the bound keeps its top, and what nests below half the bound is named.
   assert.equal(JSON.stringify(describe({ part: nested(1001) }).part), `${"[".repeat(499)}"Array"${"]".repeat(499)}`);
+  // A float JSON writes as an object of its tag is named where that object would go past the cut,
+  // though it is no object in JavaScript.
+  for (const float of [Number.NaN, -0, Infinity, -Infinity]) {
+    const held = describe({ deep: nested(1001), boundary: nested(499, float) });
+    assert.equal(JSON.stringify(held.boundary), JSON.stringify(nested(499, "number")));
+  }
 
   // A value that holds itself is named, and so is each value with it in a cycle, from wherever it
   // is reached; what holds the cycle is held.
