@@ -117,7 +117,7 @@ metadata value is written as the Raoh Specification observes it
 | float32, float64 | its canonical decimal as a number (`0.1` for the float32 nearest 0.1, `1.0E7`), or `{"float": "-0"}`, `{"float": "NaN"}`, `{"float": "+Infinity"}`, `{"float": "-Infinity"}` |
 | decimal | a string, at its scale (`"1.50"`, `"1E+3"`) |
 | list, set | an array |
-| map, record | an object; a map's key that is not a string is named by its message form |
+| map, record | an object |
 | temporal | its text |
 | the candidates of `one_of_failed` | an array of `{candidate, issues}`, each issue `{path, code, message, meta}` with no `messageKey`, as the specification observes the issues type |
 
@@ -127,13 +127,18 @@ change makes `JSON.stringify` throw a `RangeError`, rather than write another nu
 
 An issue's metadata holds values of the value model — null, booleans, strings, numbers, bigints,
 `Float`, `Decimal`, `JsonNumber`, the temporal values, the issues of a `one_of_failed` — and
-lists, sets, maps and records of them. An issue holds a fixed copy, made when it is made, and
-refuses with a `TypeError` anything else: a function, a `Date`, an object with a getter or one
-whose class computes its `Symbol.toStringTag`, an instance of a class extending one of this
-library's, a value that holds itself, and a string or a member name with an unpaired surrogate.
-What a decoder decoded and puts in an issue, as `unique()` puts the duplicates, is held as it is
-where it is such a value, and by its name (`Date`) where it is not, since a function given to the
-decoder may have made it anything.
+lists, sets, maps and records of them. A record is a plain object, and a map is a `Map` of text
+keys, as the specification's map is from strings. An issue holds a copy of its own, made when it
+is made, which nothing can change: a list as a frozen array, a set as a `ValueSet`, and a map or a
+record as a frozen plain object. It refuses with a `TypeError` anything else: a function, a
+`Date`, an instance of a class of the program's, an object with a getter, a `Map` with a key that
+is not text, a value of this library's classes that their constructor did not make, a value that
+holds itself, and a string or a member name with an unpaired surrogate. What a decoder decoded and
+puts in an issue, as `unique()` puts the duplicates, is held as it is where it is such a value,
+and by its name (`Date`, `Point`) where it is not, since a function given to the decoder may have
+made it anything. What a decoder is configured with and lists in its issues — allowed values,
+bounds, variants, the elements `contains` requires — is read once, where the decoder is made, and
+refused there where an issue would refuse it.
 
 An issue holds only text, as JSON and every Raoh read it, and a JavaScript string can hold an
 unpaired surrogate. So whatever a caller configures that an issue may come to say — a field name,
@@ -145,16 +150,24 @@ text, and otherwise the value is named `Object`.
 Reading a value runs none of the program's code. A decoder, an issue, a message and the JSON read
 an object by its own properties that hold values, an array by its indexes, a `Map` and a `Set` by
 what `Map` and `Set` hold, and this library's values through its own classes. A member that is a
-getter is refused where a decoder reads it, and a `toString`, `toJSON`, `equals` or iterator the
-program defines is never called: `same` compares a value that is none of the model's as itself
-alone. A `Proxy` is what JavaScript leaves no way around: it is read through its traps.
+getter is refused where a decoder reads it, and a `toString`, `toJSON` or iterator the program
+defines is never called. A `Proxy` is what JavaScript leaves no way around: it is read through its
+traps.
+
+Comparing is another question: what the program's values mean is the program's to say. `same`,
+and so `unique`, `contains`, `containsAll` and `ValueSet`, compares two values of the model as the
+model does, a set by its members each counted once and a map by its members in any order, and a
+value outside it by the `equals` its class has, or as itself alone where it has none. A list,
+set, map or record that holds itself or nests deeper than 1000 is outside the model, so a
+comparison always ends. `same` is an equivalence wherever the `equals` it asks are.
 
 A message writes each metadata value in its message form, which `messageForm` gives: the
 specification's forms for the types that have one, and for the values of the others that metadata
 holds a bigint in decimal, a set as a list, a map as `{key: value}` and a record as
 `{name: value}`. It answers for any value: one that is no value of the model is written by its
-name (`<Date>`, `<function>`), a getter as `<getter>`, a value held in itself as `<cycle>`, and a
-value deeper than 16 or past the first 1000 a message writes as `…`.
+name (`<Date>`, `<Point>`, `<function>`), a getter as `<getter>`, a value held in itself as
+`<cycle>`, and a value deeper than 16 or past the first 1000 a message writes as `…`, where it also
+stops reading.
 
 ## Combining decoders
 

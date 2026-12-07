@@ -5,7 +5,9 @@ import { message as givenMessage, text, texts } from "./arguments.ts";
 import { Chain, Decoder, type Run, decoder } from "./decoder.ts";
 import { elementsOf, isObject, kindOf, memberOf, membersOf } from "./input.ts";
 import { Issue, Issues, type Result, failed, ok } from "./issue.ts";
-import { compareCodePoints, includesSame, keyOf, same } from "./meta.ts";
+import { GETTER, elementAt, ownProperties } from "./data.ts";
+import { Comparison, compareCodePoints, includesSame, keyOf } from "./meta.ts";
+import { fixed } from "./metadata.ts";
 import type { Path } from "./path.ts";
 import { string } from "./scalars.ts";
 import { ValueSet } from "./set.ts";
@@ -102,30 +104,41 @@ export class ListDecoder<E> extends Chain<E[]> {
     }, message);
   }
 
-  /** Gives `missing_element` unless `element` occurs, compared as the value model compares them. */
+  /**
+   * Gives `missing_element` unless `element` occurs, compared as the value model compares them.
+   * A value of the model is copied when the decoder is made, so changing it afterwards changes
+   * neither what is required nor what the issue says is.
+   */
   contains(element: E, message?: string): this {
+    const required = fixed(element);
     return this.check(
       (list) =>
-        includesSame(list, element)
+        includesSame(list, required)
           ? undefined
-          : new Issue("missing_element", { meta: { expected: this.#element.metaValue(element) } }),
+          : new Issue("missing_element", { meta: { expected: this.#element.metaValue(required) } }),
       message,
     );
   }
 
   /**
    * Gives `missing_elements` unless every element of `elements` occurs; `missing` lists, in the
-   * order given, each that does not, as many times as it was given.
+   * order given, each that does not, as many times as it was given. The elements are copied when
+   * the decoder is made, as {@link contains} copies its one.
    */
   containsAll(elements: readonly E[], message?: string): this {
-    if (elements.length === 0) {
+    const required: E[] = [];
+    for (let i = 0; i < elements.length; i += 1) {
+      required.push(fixed(elementAt(elements, i) as E));
+    }
+    if (required.length === 0) {
       throw new RangeError("containsAll takes at least one element");
     }
     return this.check((list) => {
-      const missing = elements.filter((element) => !includesSame(list, element));
+      const comparison = new Comparison();
+      const missing = required.filter((element) => !list.some((each) => comparison.same(each, element)));
       const held = (values: readonly E[]) => values.map((value) => this.#element.metaValue(value));
       return missing.length > 0
-        ? new Issue("missing_elements", { meta: { expected: held(elements), missing: held(missing) } })
+        ? new Issue("missing_elements", { meta: { expected: held(required), missing: held(missing) } })
         : undefined;
     }, message);
   }
@@ -142,6 +155,9 @@ function duplicatesIn<E>(list: readonly E[]): E[] {
   const seen: E[] = [];
   const seenKeys = new Set<string>();
   const reported = new Set<string>();
+  const comparison = new Comparison();
+  const same = (a: unknown, b: unknown): boolean => comparison.same(a, b);
+  const occurs = (values: readonly unknown[], value: unknown): boolean => values.some((each) => same(each, value));
   for (const element of list) {
     const key = keyOf(element);
     if (key !== undefined) {
@@ -152,7 +168,7 @@ function duplicatesIn<E>(list: readonly E[]): E[] {
       seenKeys.add(key);
       continue;
     }
-    if (seen.some((other) => same(other, element)) && !includesSame(duplicates, element)) {
+    if (occurs(seen, element) && !occurs(duplicates, element)) {
       duplicates.push(element);
     }
     seen.push(element);
@@ -229,6 +245,8 @@ export class Field<T> {
   constructor(name: string | undefined, run: Run<T>) {
     this.name = name === undefined ? undefined : text(name, "a field name");
     this.#run = run;
+    // The name is what `strict` knows the field by: readonly holds only in TypeScript.
+    Object.freeze(this);
   }
 
   /** Reads the field of `input`, which is the object at `path`. */
@@ -431,18 +449,37 @@ function asciiLower(s: string): string {
 type Variants = Readonly<Record<string, Decoder<unknown>>>;
 type VariantValue<V extends Variants> = { [K in keyof V]: V[K] extends Decoder<infer T> ? T : never }[keyof V];
 
-/** `variants`, refused where one is named with what is not text, as its name is listed in an issue. */
-function named<V extends Variants>(variants: V): V {
-  texts(Object.keys(variants), "a variant name");
-  return variants;
-}
+/**
+ * The variants a decoder chooses among, read once where the decoder is made: changing the object
+ * they were given in afterwards changes neither which tags there are nor what an issue lists.
+ */
+class Choices {
+  readonly #byTag = new Map<string, Decoder<unknown>>();
+  readonly #notAllowed: Issue;
 
-function notAllowed(variants: Variants): Issue {
-  return new Issue("not_allowed", { meta: { allowed: Object.keys(variants).sort(compareCodePoints) } });
-}
+  /**
+   * @throws {TypeError} where a variant is named with what is not text, which an issue cannot
+   *   list, or is a getter, which is code and no variant
+   */
+  constructor(variants: Variants) {
+    for (const [tag, variant] of ownProperties(variants)) {
+      if (variant === GETTER) {
+        throw new TypeError(`the variant ${JSON.stringify(tag)} is a getter, which is code and no decoder`);
+      }
+      this.#byTag.set(text(tag, "a variant name"), variant as Decoder<unknown>);
+    }
+    this.#notAllowed = new Issue("not_allowed", { meta: { allowed: [...this.#byTag.keys()].sort(compareCodePoints) } });
+  }
 
-function variantFor(variants: Variants, tag: string): Decoder<unknown> | undefined {
-  return Object.prototype.hasOwnProperty.call(variants, tag) ? variants[tag] : undefined;
+  /** The variant `tag` names, if one does. */
+  variantFor(tag: string): Decoder<unknown> | undefined {
+    return this.#byTag.get(tag);
+  }
+
+  /** The `not_allowed` of a tag that names no variant. */
+  get notAllowed(): Issue {
+    return this.#notAllowed;
+  }
 }
 
 /**
@@ -451,16 +488,16 @@ function variantFor(variants: Variants, tag: string): Decoder<unknown> | undefin
  * variants' names in code point order.
  */
 export function discriminate<const V extends Variants>(fieldName: string, variants: V): Decoder<VariantValue<V>> {
-  named(variants);
+  const choices = new Choices(variants);
   const tag = field(fieldName, string());
   return decoder((input, path) => {
     const read = tag.readAt(input, path);
     if (read.issues !== undefined) {
       return read;
     }
-    const variant = variantFor(variants, read.value);
+    const variant = choices.variantFor(read.value);
     if (variant === undefined) {
-      return failed(notAllowed(variants).under(path.child(fieldName)));
+      return failed(choices.notAllowed.under(path.child(fieldName)));
     }
     return variant.decodeAt(input, path) as Result<VariantValue<V>>;
   });
@@ -476,15 +513,15 @@ export function discriminateBy<const V extends Variants>(
   variants: V,
 ): Decoder<VariantValue<V>> {
   text(fieldName, "the tag field");
-  named(variants);
+  const choices = new Choices(variants);
   return decoder((input, path) => {
     const read = tag.decodeAt(input, path);
     if (read.issues !== undefined) {
       return read;
     }
-    const variant = variantFor(variants, read.value);
+    const variant = choices.variantFor(read.value);
     if (variant === undefined) {
-      return failed(notAllowed(variants).under(path.child(fieldName)));
+      return failed(choices.notAllowed.under(path.child(fieldName)));
     }
     return variant.decodeAt(input, path) as Result<VariantValue<V>>;
   });

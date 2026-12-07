@@ -1,6 +1,6 @@
 // A decimal number that keeps the scale it was written with.
 
-import { tagged } from "./copy.ts";
+import { madeHere, tagged } from "./copy.ts";
 import { inWords } from "./data.ts";
 
 const NUMBER = /^([+-]?)([0-9]+)(?:\.([0-9]*))?(?:[eE]([+-]?[0-9]+))?$|^([+-]?)\.([0-9]+)(?:[eE]([+-]?[0-9]+))?$/;
@@ -24,12 +24,12 @@ export class Decimal {
       throw new TypeError(`a decimal's coefficient is a bigint, not ${inWords(coefficient)}`);
     }
     if (!Number.isInteger(scale) || scale < INT32_MIN || scale > INT32_MAX) {
-      throw new RangeError(`a decimal's scale is an int32, not ${scale}`);
+      throw new RangeError(`a decimal's scale is an int32, not ${inWords(scale)}`);
     }
     this.coefficient = coefficient;
     this.scale = scale;
     // A value, so that no one holding it can make it another: readonly holds only in TypeScript.
-    Object.freeze(this);
+    madeHere(this);
   }
 
   /**

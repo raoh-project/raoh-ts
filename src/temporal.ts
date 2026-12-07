@@ -22,7 +22,7 @@ import {
   readOffsetDateTime,
   readTime,
 } from "@raoh/notation-199x";
-import { exactlyOf, ofThisCopy, tagged } from "./copy.ts";
+import { isExactly, madeHere, ofThisCopy, tagged } from "./copy.ts";
 import { inWords } from "./data.ts";
 
 const SECONDS_PER_DAY = 86_400n;
@@ -71,7 +71,7 @@ export class LocalDate {
     this.year = year;
     this.month = month;
     this.day = day;
-    Object.freeze(this);
+    madeHere(this);
   }
 
   /** The date `text` names, as `string().date()` reads it, or `undefined` where it names none. */
@@ -128,7 +128,7 @@ export class LocalTime {
     this.minute = minute;
     this.second = second;
     this.nanosecond = nanosecond;
-    Object.freeze(this);
+    madeHere(this);
   }
 
   /** The time `text` names, as `string().time()` reads it, or `undefined` where it names none. */
@@ -177,7 +177,7 @@ export class LocalDateTime {
     made(given, "LocalDateTime");
     this.date = date;
     this.time = time;
-    Object.freeze(this);
+    madeHere(this);
   }
 
   /** The date-time `text` names, as `string().dateTime()` reads it, or `undefined` where it names none. */
@@ -229,7 +229,7 @@ export class OffsetDateTime {
     made(given, "OffsetDateTime");
     this.dateTime = dateTime;
     this.offsetSeconds = offsetSeconds;
-    Object.freeze(this);
+    madeHere(this);
   }
 
   /** The offset date-time `text` names, as `string().offsetDateTime()` reads it, or `undefined` where it names none. */
@@ -297,7 +297,7 @@ export class Instant {
     made(given, "Instant");
     this.epochSecond = epochSecond;
     this.nanosecond = nanosecond;
-    Object.freeze(this);
+    madeHere(this);
   }
 
   /** The instant `text` names, as `string().iso8601()` reads it, or `undefined` where it names none. */
@@ -339,9 +339,8 @@ export type Temporal = LocalDate | LocalTime | LocalDateTime | OffsetDateTime | 
 
 /** Whether `value` is one of the five temporal values, of the class itself and not one extending it. */
 export function isTemporal(value: unknown): value is Temporal {
-  return exactlyOf(value, LocalDate, "LocalDate") || exactlyOf(value, LocalTime, "LocalTime")
-    || exactlyOf(value, LocalDateTime, "LocalDateTime") || exactlyOf(value, OffsetDateTime, "OffsetDateTime")
-    || exactlyOf(value, Instant, "Instant");
+  return isExactly(value, LocalDate) || isExactly(value, LocalTime) || isExactly(value, LocalDateTime)
+    || isExactly(value, OffsetDateTime) || isExactly(value, Instant);
 }
 
 function dateOf(read: TemporalDate): LocalDate {

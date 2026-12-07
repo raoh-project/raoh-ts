@@ -7,7 +7,8 @@ import { text, texts } from "./arguments.ts";
 import { inWords } from "./data.ts";
 import { kindOf, lexemeOf } from "./input.ts";
 import { Issue, type Result, failed, ok } from "./issue.ts";
-import { compareValues, includesSame } from "./meta.ts";
+import { compareValues, includesSame, messageForm } from "./meta.ts";
+import { admittedValue } from "./metadata.ts";
 import { type Form, isWhiteSpace, lowercase, normalize, readPattern, uppercase } from "@raoh/notation-199x";
 import { Instant, LocalDate, LocalDateTime, LocalTime, OffsetDateTime, type Temporal } from "./temporal.ts";
 import { isCuid, isEmail, isIpv4, isIpv6, isUlid, isUuid, uriParts } from "./text.ts";
@@ -120,10 +121,14 @@ export class StringDecoder extends Chain<string> {
 
   /** Gives `not_allowed`, the allowed strings in code point order, where the string is none of them. */
   oneOf(allowed: readonly string[], message?: string): this {
-    distinct(texts(allowed, "an allowed string"));
-    const sorted = [...allowed].sort(compareValues);
+    // Read once, here: changing the array afterwards changes neither what is allowed nor what an
+    // issue lists.
+    const values = texts([...allowed], "an allowed string");
+    distinct(values);
+    const held = new Set(values);
+    const sorted = admittedValue(values.sort(compareValues), "the allowed strings");
     return this.check(
-      (s) => (allowed.includes(s) ? undefined : new Issue("not_allowed", { meta: { allowed: sorted, actual: s } })),
+      (s) => (held.has(s) ? undefined : new Issue("not_allowed", { meta: { allowed: sorted, actual: s } })),
       message,
     );
   }
@@ -356,12 +361,14 @@ function trimmed(s: string): string {
  */
 export class TemporalDecoder<T extends Temporal> extends Chain<T> {
   /** Gives `out_of_range.before` unless the value is strictly before `bound`. */
-  before(bound: T, message?: string): this {
+  before(given: T, message?: string): this {
+    const bound = admittedValue(given, "the bound") as T;
     return this.check((value) => (chronology(value, bound) < 0 ? undefined : outOfRange("before", { before: bound, actual: value })), message);
   }
 
   /** Gives `out_of_range.after` unless the value is strictly after `bound`. */
-  after(bound: T, message?: string): this {
+  after(given: T, message?: string): this {
+    const bound = admittedValue(given, "the bound") as T;
     return this.check((value) => (chronology(value, bound) > 0 ? undefined : outOfRange("after", { after: bound, actual: value })), message);
   }
 
@@ -369,9 +376,11 @@ export class TemporalDecoder<T extends Temporal> extends Chain<T> {
    * Gives `out_of_range.between` unless `from` <= the value <= `to`. A `from` after `to` is a
    * mistake in the program and throws a `RangeError` when the decoder is made.
    */
-  between(from: T, to: T, message?: string): this {
+  between(start: T, end: T, message?: string): this {
+    const from = admittedValue(start, "the start of a period") as T;
+    const to = admittedValue(end, "the end of a period") as T;
     if (chronology(from, to) > 0) {
-      throw new RangeError(`the start of a period, ${String(from)}, is after its end, ${String(to)}`);
+      throw new RangeError(`the start of a period, ${messageForm(from)}, is after its end, ${messageForm(to)}`);
     }
     return this.check(
       (value) => (chronology(value, from) >= 0 && chronology(value, to) <= 0 ? undefined : outOfRange("between", { from, to, actual: value })),
@@ -420,34 +429,48 @@ export abstract class BoundedDecoder<T> extends Chain<T> {
     return this.arithmetic.meta(value);
   }
 
+  /**
+   * `value`, a value this decoder is configured with, read once where the decoder is made: the
+   * value it is compared with, and the value an issue lists, which is refused here where an issue
+   * would refuse it.
+   */
+  #bound(value: T, what: string): { readonly value: T; readonly meta: unknown } {
+    const kept = admittedValue(value, what) as T;
+    return { value: kept, meta: admittedValue(this.arithmetic.meta(kept), what) };
+  }
+
   /** Gives `out_of_range.minimum` where the value is less than `min`. */
-  min(min: T, message?: string): this {
+  min(given: T, message?: string): this {
     const a = this.arithmetic;
+    const min = this.#bound(given, "the minimum");
     return this.check(
-      (v) => (a.compare(v, min) < 0 ? outOfRange("minimum", { min: a.meta(min), actual: a.meta(v) }) : undefined),
+      (v) => (a.compare(v, min.value) < 0 ? outOfRange("minimum", { min: min.meta, actual: a.meta(v) }) : undefined),
       message,
     );
   }
 
   /** Gives `out_of_range.maximum` where the value is greater than `max`. */
-  max(max: T, message?: string): this {
+  max(given: T, message?: string): this {
     const a = this.arithmetic;
+    const max = this.#bound(given, "the maximum");
     return this.check(
-      (v) => (a.compare(v, max) > 0 ? outOfRange("maximum", { max: a.meta(max), actual: a.meta(v) }) : undefined),
+      (v) => (a.compare(v, max.value) > 0 ? outOfRange("maximum", { max: max.meta, actual: a.meta(v) }) : undefined),
       message,
     );
   }
 
   /** Gives `out_of_range.range` where the value is outside [min, max]. */
-  range(min: T, max: T, message?: string): this {
+  range(lower: T, upper: T, message?: string): this {
     const a = this.arithmetic;
-    if (a.compare(min, max) > 0) {
+    const min = this.#bound(lower, "the lower bound");
+    const max = this.#bound(upper, "the upper bound");
+    if (a.compare(min.value, max.value) > 0) {
       throw new RangeError("the lower bound of a range is not greater than the upper");
     }
     return this.check(
       (v) =>
-        a.compare(v, min) < 0 || a.compare(v, max) > 0
-          ? outOfRange("range", { min: a.meta(min), max: a.meta(max), actual: a.meta(v) })
+        a.compare(v, min.value) < 0 || a.compare(v, max.value) > 0
+          ? outOfRange("range", { min: min.meta, max: max.meta, actual: a.meta(v) })
           : undefined,
       message,
     );
@@ -492,9 +515,10 @@ export abstract class BoundedDecoder<T> extends Chain<T> {
   /** `oneOf` for the numeric decoders that have it. */
   protected allowing(allowed: readonly T[], message: string | undefined): this {
     const a = this.arithmetic;
-    const held = allowed.map((v) => a.meta(v));
+    const values = [...allowed].map((v) => this.#bound(v, "an allowed value").value);
+    const held = values.map((v) => a.meta(v));
     distinct(held);
-    const sorted = [...allowed].sort((x, y) => a.compare(x, y)).map((v) => a.meta(v));
+    const sorted = admittedValue(values.sort((x, y) => a.compare(x, y)).map((v) => a.meta(v)), "the allowed values");
     return this.check(
       (v) => (includesSame(held, a.meta(v)) ? undefined : new Issue("not_allowed", { meta: { allowed: sorted, actual: a.meta(v) } })),
       message,
@@ -502,13 +526,14 @@ export abstract class BoundedDecoder<T> extends Chain<T> {
   }
 
   /** `multipleOf` for the numeric decoders that have it. */
-  protected multiples(divisor: T, isMultiple: (value: T) => boolean, message: string | undefined): this {
+  protected multiples(given: T, isMultiple: (value: T, divisor: T) => boolean, message: string | undefined): this {
     const a = this.arithmetic;
-    if (a.compare(divisor, a.zero) === 0) {
+    const divisor = this.#bound(given, "the divisor");
+    if (a.compare(divisor.value, a.zero) === 0) {
       throw new RangeError("the divisor of multipleOf is not zero");
     }
     return this.check(
-      (v) => (isMultiple(v) ? undefined : new Issue("not_multiple_of", { meta: { divisor: a.meta(divisor), actual: a.meta(v) } })),
+      (v) => (isMultiple(v, divisor.value) ? undefined : new Issue("not_multiple_of", { meta: { divisor: divisor.meta, actual: a.meta(v) } })),
       message,
     );
   }
@@ -521,7 +546,7 @@ function outOfRange(kind: string, meta: Record<string, unknown>): Issue {
 function distinct(values: readonly unknown[]): void {
   values.forEach((value, i) => {
     if (includesSame(values.slice(0, i), value)) {
-      throw new RangeError(`${String(value)} is allowed twice`);
+      throw new RangeError(`${messageForm(value)} is allowed twice`);
     }
   });
 }
@@ -547,7 +572,7 @@ export class IntDecoder extends BoundedDecoder<number> {
 
   /** Gives `not_multiple_of` where the value is not a multiple of `divisor`. */
   multipleOf(divisor: number, message?: string): this {
-    return this.multiples(divisor, (v) => v % divisor === 0, message);
+    return this.multiples(divisor, (v, by) => v % by === 0, message);
   }
 }
 
@@ -572,7 +597,7 @@ export class LongDecoder extends BoundedDecoder<bigint> {
 
   /** Gives `not_multiple_of` where the value is not a multiple of `divisor`. */
   multipleOf(divisor: bigint, message?: string): this {
-    return this.multiples(divisor, (v) => v % divisor === 0n, message);
+    return this.multiples(divisor, (v, by) => v % by === 0n, message);
   }
 }
 
@@ -644,7 +669,7 @@ export class DecimalDecoder extends BoundedDecoder<Decimal> {
 
   /** Gives `not_multiple_of` where the value is not an integer multiple of `divisor`. */
   multipleOf(divisor: Decimal, message?: string): this {
-    return this.multiples(divisor, (v) => v.isMultipleOf(divisor), message);
+    return this.multiples(divisor, (v, by) => v.isMultipleOf(by), message);
   }
 
   /** Gives `invalid_scale` where the decimal's scale is greater than `max`. */

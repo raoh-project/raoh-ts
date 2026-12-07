@@ -51,18 +51,23 @@ export function propertyWithDefault<T, P>(
  * @throws {RangeError} where two properties write the same member
  */
 export function object<T>(...properties: readonly Property<T>[]): Encoder<T> {
+  // Each property's name and writer are read once, here: changing a property afterwards changes
+  // nothing the encoder writes.
+  const fixed: (readonly [string, (value: T) => Json])[] = [];
   const names = new Set<string>();
-  for (const { name } of properties) {
+  for (const p of properties) {
+    const name = text(p.name, "a property name");
     if (names.has(name)) {
       throw new RangeError(`two properties write the member ${JSON.stringify(name)}`);
     }
     names.add(name);
+    fixed.push([name, p.write.bind(p)]);
   }
   return {
     encode: (value) => {
       const out: Record<string, Json> = {};
-      for (const p of properties) {
-        Object.defineProperty(out, p.name, { value: p.write(value), enumerable: true, writable: true, configurable: true });
+      for (const [name, write] of fixed) {
+        Object.defineProperty(out, name, { value: write(value), enumerable: true, writable: true, configurable: true });
       }
       return out;
     },

@@ -9,7 +9,7 @@
 // as an object's member.
 
 import { Decimal } from "./decimal.ts";
-import { exactlyOf, tagged } from "./copy.ts";
+import { exactlyOf, madeHere, tagged } from "./copy.ts";
 import { GETTER, elementAt, entriesOf, entryOf, holds, isRecord, nameOf, ownProperties, ownProperty } from "./data.ts";
 
 /** A number of the input model: the text it is written with. */
@@ -22,7 +22,7 @@ export class JsonNumber {
     }
     this.lexeme = lexeme;
     // The lexeme was read as a number once, and no one holding it can make it another text.
-    Object.freeze(this);
+    madeHere(this);
   }
 
   static {

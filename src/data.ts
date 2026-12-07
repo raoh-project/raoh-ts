@@ -34,17 +34,7 @@ export function ownProperty(value: object, name: string): unknown {
  * them; a getter is {@link GETTER} in place of its value.
  */
 export function ownProperties(value: object): [string, unknown][] {
-  const out: [string, unknown][] = [];
-  for (const name of Reflect.ownKeys(value)) {
-    if (typeof name !== "string") {
-      continue;
-    }
-    const found = Object.getOwnPropertyDescriptor(value, name);
-    if (found !== undefined && found.enumerable === true) {
-      out.push([name, "value" in found ? found.value : GETTER]);
-    }
-  }
-  return out;
+  return [...eachOwnProperty(value)];
 }
 
 /**
@@ -62,7 +52,34 @@ export function holds(array: readonly unknown[], index: number): boolean {
 
 /** The entries of `map`, as `Map` itself holds them, whatever class extends it. */
 export function entriesOf<K, V>(map: ReadonlyMap<K, V>): [K, V][] {
-  return [...(mapEntries.call(map) as IterableIterator<[K, V]>)];
+  return [...eachEntryOf(map)];
+}
+
+/** The entries of `map` one at a time, as `Map` itself holds them, whatever class extends it. */
+export function eachEntryOf<K, V>(map: ReadonlyMap<K, V>): IterableIterator<[K, V]> {
+  return mapEntries.call(map) as IterableIterator<[K, V]>;
+}
+
+/** The members of `set` one at a time, as `Set` itself holds them, whatever class extends it. */
+export function eachMemberOf<E>(set: ReadonlySet<E>): IterableIterator<E> {
+  return setValues.call(set) as IterableIterator<E>;
+}
+
+/**
+ * The enumerable own properties of `value` named by strings, one at a time, in the order
+ * `Object.entries` gives them; a getter is {@link GETTER} in place of its value. Only the names
+ * are listed at once: a property is read when it is reached.
+ */
+export function* eachOwnProperty(value: object): Generator<[string, unknown]> {
+  for (const name of Reflect.ownKeys(value)) {
+    if (typeof name !== "string") {
+      continue;
+    }
+    const found = Object.getOwnPropertyDescriptor(value, name);
+    if (found !== undefined && found.enumerable === true) {
+      yield [name, "value" in found ? found.value : GETTER];
+    }
+  }
 }
 
 /** The value `map` holds for `key`, as `Map` itself holds it. */
@@ -101,6 +118,20 @@ export function isRecord(value: unknown): value is object {
     return false;
   }
   return toStringTagOf(value) !== GETTER && Object.prototype.toString.call(value) === "[object Object]";
+}
+
+/**
+ * Whether `value` is a plain object: one whose prototype is `Object.prototype`, or one of no
+ * prototype. Such an object holds nothing but its properties, as an instance of a class may not: a
+ * class can keep its state in private fields, which no reading of the object sees, and say what
+ * its instances are in methods, which reading never runs.
+ */
+export function isPlainObject(value: unknown): value is object {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return false;
+  }
+  const prototype = Object.getPrototypeOf(value) as object | null;
+  return prototype === null || prototype === Object.prototype;
 }
 
 /**

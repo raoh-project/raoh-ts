@@ -1,6 +1,6 @@
 // Where in the input an issue is.
 
-import { ofThisCopy, tagged } from "./copy.ts";
+import { isExactly, madeHere, ofThisCopy, tagged } from "./copy.ts";
 import { text } from "./arguments.ts";
 import { inWords } from "./data.ts";
 
@@ -29,6 +29,7 @@ export class Path {
   private constructor(parent: Path | undefined, segment: Segment | undefined) {
     this.#parent = parent;
     this.#segment = segment;
+    madeHere(this);
   }
 
   static {
@@ -137,6 +138,24 @@ export class Path {
     return this.toString();
   }
 }
+
+/**
+ * The path an issue holds for `given`: a path this library made, its segments, or the segments of
+ * an instance of a class that extends `Path`, read by `Path`'s own code, since what an issue says
+ * is written by the library's code alone.
+ *
+ * @throws {TypeError} where `given` is a path another copy of the library made
+ */
+export function heldPath(given: Path | readonly (string | number)[]): Path {
+  if (isExactly(given, Path)) {
+    return given;
+  }
+  return ofThisCopy(given, Path, "Path")
+    ? Path.of(...segmentsOf.call(given))
+    : Path.of(...(given as readonly (string | number)[]));
+}
+
+const segmentsOf = Path.prototype.segments;
 
 /** `path`, refused where another copy of the library made it. */
 function thisCopys(path: Path): void {

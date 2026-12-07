@@ -285,6 +285,11 @@ test("refuses a value another copy of the library made, where it would otherwise
   assert.throws(() => decimal().decode(other.Decimal.of(1)), /another copy of @raoh\/core/);
   // A copy's own values are its own.
   assert.equal(other.stringify(theirs), "[1.50]");
+  // Where a value is only described, one of another copy is named by its class, as a value
+  // outside the model is.
+  assert.equal(messageForm(other.Decimal.of(1)), "<Decimal>");
+  const described = list(decoder(() => ok(other.Decimal.of(1)))).unique().decode([1, 2]);
+  assert.deepEqual(described.issues?.list[0]?.meta.duplicates, ["Decimal"]);
 });
 
 test("writes only what parse reads back, as the value it was, and refuses what the input model has no place for", () => {
@@ -484,7 +489,7 @@ test("writes any value in a message by what it holds, and says where it stopped"
   assert.equal(messageForm({ a: 1n, b: [Decimal.parse("1.50")] }), "{a: 1, b: [1.50]}");
   assert.equal(messageForm(new Map<unknown, unknown>([["k", 1n], [2n, "v"]])), "{k: 1, 2: v}");
   assert.equal(messageForm(new Set([1, 2])), "[1, 2]");
-  assert.equal(messageForm(new Point()), "{x: 1, y: 2}");
+  assert.equal(messageForm(new Point()), "<Point>");
   assert.equal(messageForm(bare), "{a: 1}");
   assert.equal(messageForm(LocalDate.parse("2026-12-07")), "2026-12-07");
   assert.equal(messageForm(cycle), "[1, <cycle>]");
@@ -505,15 +510,14 @@ test("reads a value by what it holds, and runs none of the program's code to rea
   };
   // Every way a value can make reading it run code: a getter of its own, a method the library
   // would otherwise call by its name, a computed tag, a subclass's override of Map or Decimal.
+  // An `equals` is what the program says its values mean, which comparing asks (see the test of
+  // comparison); none of these is asked of what is only read.
   class Computed {
     readonly x = 1;
     toString(): string {
       return run();
     }
     toJSON(): unknown {
-      return run();
-    }
-    equals(): boolean {
       return run();
     }
     [Symbol.iterator](): Iterator<unknown> {
@@ -542,7 +546,7 @@ test("reads a value by what it holds, and runs none of the program's code to rea
   }
 
   // A message writes what each holds, and names what is no value of the model.
-  assert.equal(messageForm(new Computed()), "{x: 1}");
+  assert.equal(messageForm(new Computed()), "<Computed>");
   assert.equal(messageForm(getter), "{x: 1, y: <getter>}");
   assert.equal(messageForm(element), "[1, <getter>]");
   assert.equal(messageForm(new Tagged()), "<Tagged>");
@@ -565,22 +569,25 @@ test("reads a value by what it holds, and runs none of the program's code to rea
     ["a getter", getter, /y is a getter/],
     ["a computed tag", new Tagged(), /a Tagged/],
     ["a subclass of Decimal", new Wider(1n, 0), /a Wider/],
+    ["an instance of a class of the program's", new Computed(), /a Computed/],
   ];
   for (const [what, value, message] of refused) {
     assert.throws(() => new Issue("custom", { meta: { value } }), { name: "TypeError", message }, what);
   }
-  const held = new Issue("custom", { meta: { point: new Computed(), map: new Entries([["a", 1]]) } });
-  assert.equal(held.message(Messages.english.withOverrides({ custom: "{point} {map}" })), "{x: 1} {a: 1}");
-  assert.equal(JSON.stringify(held.toJSON().meta), '{"point":{"x":1},"map":{"a":1}}');
+  const held = new Issue("custom", { meta: { map: new Entries([["a", 1]]) } });
+  assert.equal(held.message(Messages.english.withOverrides({ custom: "{map}" })), "{a: 1}");
+  assert.equal(JSON.stringify(held.toJSON().meta), '{"map":{"a":1}}');
 
   // What a decoder made and puts in an issue is held as it is where it is data, and by its name
-  // where it is not; values the program made are compared by what they hold, or as themselves.
+  // where it is not.
   const at = new Date(0);
   const stamps = list(decoder(() => ok(at))).unique();
   assert.equal(stamps.decode([1, 2]).issues?.list[0]?.message(), "must not contain duplicates: [Date]");
-  const points = list(decoder(() => ok(new Computed()))).unique();
-  assert.equal(points.decode([1, 2]).issues?.list[0]?.message(), "must not contain duplicates: [{x: 1}]");
-  assert.equal(same(new Computed(), new Computed()), true);
+  const point = new Computed();
+  const points = list(decoder(() => ok(point))).unique();
+  assert.equal(points.decode([1, 2]).issues?.list[0]?.message(), "must not contain duplicates: [Computed]");
+  // An instance of a class with no `equals` is the same as itself alone.
+  assert.equal(same(new Computed(), new Computed()), false);
   assert.equal(same(new Tagged(), new Tagged()), false);
 
   assert.equal(ran, 0);

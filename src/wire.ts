@@ -9,13 +9,12 @@
 // way out.
 
 import type { Decimal } from "./decimal.ts";
-import { elementAt, entriesOf, nameOf, ownProperties } from "./data.ts";
+import { elementAt, nameOf, ownProperties } from "./data.ts";
 import { type Float, floatJson } from "./float.ts";
 import { JsonNumber } from "./input.ts";
-import type { Issue, Issues } from "./issue.ts";
+import { type Issue, type Issues, issuesOf } from "./issue.ts";
 import { type MessageResolver, Messages } from "./messages.ts";
-import { messageForm } from "./meta.ts";
-import { lexemeText, metaKindOf, setMembers } from "./metadata.ts";
+import { holdsOthers, isHeld, lexemeText, metaKindOf, setMembers } from "./metadata.ts";
 import type { Temporal } from "./temporal.ts";
 
 /** A JSON value as this library writes one: every number a JsonNumber of its exact text. */
@@ -59,17 +58,19 @@ export function nestedIssueWire(issue: Issue, resolver: MessageResolver = Messag
 
 /**
  * A metadata value as its observation. A JavaScript number is an int32 where it is an integer
- * and a float64 otherwise; a temporal value is its text; a set is an array; and a map is an
- * object, each key named by its message form. Only what an issue's metadata holds is written
- * (metadata.ts), as an issue admitted it: no copy of one holds itself, and none runs code of the
- * program's to be written.
+ * and a float64 otherwise; a temporal value is its text; a set is an array; and a record is an
+ * object. Only what an issue's metadata holds is written, in the form the issue holds it
+ * (metadata.ts): it holds no value that holds itself, no `Map`, and nothing a code of the
+ * program's would have to run to write.
  *
- * @throws {TypeError} for a value no metadata holds
+ * @throws {TypeError} for a value no issue holds, which only a mistake in this library hands it
  */
 export function wire(value: unknown, resolver: MessageResolver = Messages.english): Wire {
-  switch (metaKindOf(value)) {
-    case undefined:
-      throw new TypeError(`a ${nameOf(value)} is no value an issue's metadata holds, and has no JSON`);
+  const kind = metaKindOf(value);
+  if (kind === undefined || (holdsOthers(kind) && !isHeld(value))) {
+    throw new TypeError(`a ${nameOf(value)} is not held by an issue, and is not written as one's metadata`);
+  }
+  switch (kind) {
     case "absent":
     case "null":
       return null;
@@ -90,7 +91,7 @@ export function wire(value: unknown, resolver: MessageResolver = Messages.englis
     case "lexeme":
       return new JsonNumber(lexemeText(value as object));
     case "issues":
-      return (value as Issues).list.map((issue) => nestedIssueWire(issue, resolver) as unknown as Wire);
+      return issuesOf(value as Issues).map((issue) => nestedIssueWire(issue, resolver) as unknown as Wire);
     case "list": {
       const list = value as readonly unknown[];
       return Array.from({ length: list.length }, (_, i) => wire(elementAt(list, i), resolver));
@@ -98,8 +99,6 @@ export function wire(value: unknown, resolver: MessageResolver = Messages.englis
     case "set":
       return setMembers(value as object).map((member) => wire(member, resolver));
     case "map":
-      return named(entriesOf(value as ReadonlyMap<unknown, unknown>)
-        .map(([key, each]) => [typeof key === "string" ? key : messageForm(key), each]), resolver);
     case "record":
       return named(ownProperties(value as object), resolver);
   }

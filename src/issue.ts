@@ -1,11 +1,11 @@
 // What a decoder that fails gives, and what decoding comes to.
 
 import { type MessageResolver, Messages } from "./messages.ts";
-import { Path } from "./path.ts";
+import { Path, heldPath } from "./path.ts";
 import { type IssueWire, issueWire } from "./wire.ts";
-import { ofThisCopy, tagged } from "./copy.ts";
+import { isExactly, isMadeAs, madeHere, ofThisCopy, tagged } from "./copy.ts";
 import { text } from "./arguments.ts";
-import { inWords } from "./data.ts";
+import { elementAt, inWords, ownProperty } from "./data.ts";
 import { admitted } from "./metadata.ts";
 
 /** What an issue is made with, besides its code. */
@@ -45,13 +45,9 @@ export class Issue {
     this.messageKey = text(init.messageKey ?? code, "an issue's message key");
     this.meta = admitted(init.meta ?? {});
     this.givenMessage = init.message === undefined ? undefined : text(init.message, "an issue's message");
-    this.path = init.path === undefined
-      ? Path.ROOT
-      : ofThisCopy(init.path, Path, "Path")
-        ? init.path
-        : Path.of(...(init.path as readonly (string | number)[]));
+    this.path = init.path === undefined ? Path.ROOT : heldPath(init.path);
     // What an issue says is fixed when it is made: readonly holds only in TypeScript.
-    Object.freeze(this);
+    madeHere(this);
   }
 
   static {
@@ -92,6 +88,9 @@ export class Issue {
   }
 }
 
+/** Reads the issues an `Issues` holds; the class hands it over in its static block. */
+let issuesIn: (issues: Issues) => readonly Issue[];
+
 /** The issues a failed decode gives, in the order they were found; never empty. */
 export class Issues implements Iterable<Issue> {
   readonly #list: readonly Issue[];
@@ -100,16 +99,21 @@ export class Issues implements Iterable<Issue> {
     if (issues.length === 0) {
       throw new RangeError("a failure has at least one issue");
     }
-    for (const issue of issues) {
-      if (!ofThisCopy(issue, Issue, "Issue")) {
+    const list: Issue[] = [];
+    for (let i = 0; i < issues.length; i += 1) {
+      const issue = elementAt(issues, i);
+      if (!ofThisCopy(issue, Issue, "Issue") || !isMadeAs(issue, Issue)) {
         throw new TypeError(`${inWords(issue)} is not an issue`);
       }
+      list.push(issue);
     }
-    this.#list = Object.freeze([...issues]);
+    this.#list = Object.freeze(list);
+    madeHere(this);
   }
 
   static {
     tagged(this, "Issues");
+    issuesIn = (issues) => issues.#list;
   }
 
   get length(): number {
@@ -160,6 +164,36 @@ export class Issues implements Iterable<Issue> {
   toJSON(): IssueWire[] {
     return this.toWire();
   }
+}
+
+/**
+ * `issues` as an issue's metadata holds them: issues of the class `Issue` itself, each the same
+ * as the one given. What an issue of a class that extends `Issue` says is read from the fields
+ * `Issue` set and froze, so that a message or the JSON of the issue holding them runs none of
+ * that class's methods.
+ */
+export function heldIssues(issues: Issues): Issues {
+  const list = issuesIn(issues);
+  if (isExactly(issues, Issues) && list.every((issue) => isExactly(issue, Issue))) {
+    return issues;
+  }
+  return new Issues(list.map((issue) => (isExactly(issue, Issue) ? issue : sameIssue(issue))));
+}
+
+/** An issue of the class `Issue` saying what `issue` says, read from the fields `Issue` set. */
+function sameIssue(issue: Issue): Issue {
+  const read = (name: string): unknown => ownProperty(issue, name);
+  return new Issue(read("code") as string, {
+    messageKey: read("messageKey") as string,
+    meta: read("meta") as Readonly<Record<string, unknown>>,
+    message: read("givenMessage") as string | undefined,
+    path: read("path") as Path,
+  });
+}
+
+/** The issues `issues` holds, in order, read by the class `Issues` itself. */
+export function issuesOf(issues: Issues): readonly Issue[] {
+  return issuesIn(issues);
 }
 
 /** What decoding came to when it succeeded. */

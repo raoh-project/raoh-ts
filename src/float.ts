@@ -1,7 +1,7 @@
 // IEEE 754 binary32 and binary64 values as the Raoh Specification reads and writes them.
 
 import { JsonNumber } from "./input.ts";
-import { tagged } from "./copy.ts";
+import { madeHere, tagged } from "./copy.ts";
 import { nameOf } from "./data.ts";
 
 /** The width of a float: binary32 or binary64. */
@@ -39,7 +39,7 @@ export class Float {
     this.value = width === 32 ? Math.fround(value) : value;
     this.width = width;
     // A value, so that no one holding it can make it another: readonly holds only in TypeScript.
-    Object.freeze(this);
+    madeHere(this);
   }
 
   static {
