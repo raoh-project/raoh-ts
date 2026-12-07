@@ -52,15 +52,20 @@ export function nestedIssueWire(issue: Issue, resolver: MessageResolver = Messag
     path: issue.path.toString(),
     code: issue.code,
     message: issue.message(resolver),
-    meta: record(issue.meta, resolver),
+    meta: record(issue.meta, resolver, []),
   };
 }
 
 /**
  * A metadata value as its observation. A JavaScript number is an int32 where it is an integer
  * and a float64 otherwise; a value of another class is written as what its `toJSON` gives.
+ * JSON holds no value inside itself, so a value that does is refused with a TypeError.
  */
 export function wire(value: unknown, resolver: MessageResolver = Messages.english): Wire {
+  return written(value, resolver, []);
+}
+
+function written(value: unknown, resolver: MessageResolver, holders: readonly object[]): Wire {
   switch (typeof value) {
     case "boolean":
     case "string":
@@ -93,26 +98,39 @@ export function wire(value: unknown, resolver: MessageResolver = Messages.englis
   if (ofThisCopy(value, Issues, "Issues")) {
     return value.list.map((issue) => nestedIssueWire(issue, resolver) as unknown as Wire);
   }
+  if (typeof value !== "object") {
+    throw new TypeError(`a ${typeof value} has no JSON`);
+  }
+  if (holders.includes(value)) {
+    throw new TypeError("a metadata value holds itself, which JSON cannot write");
+  }
+  const inner = [...holders, value];
   if (Array.isArray(value) || ofThisCopy(value, ValueSet, "ValueSet")) {
-    return [...value].map((item) => wire(item, resolver));
+    return [...value].map((item) => written(item, resolver, inner));
   }
   if (value instanceof Map) {
-    return record(Object.fromEntries(value), resolver);
+    return record(Object.fromEntries(value), resolver, inner);
   }
-  if (typeof value === "object") {
-    const toJSON = (value as { toJSON?: unknown }).toJSON;
-    if (typeof toJSON === "function") {
-      return wire(toJSON.call(value), resolver);
-    }
-    return record(value as Record<string, unknown>, resolver);
+  const toJSON = (value as { toJSON?: unknown }).toJSON;
+  if (typeof toJSON === "function") {
+    return written(toJSON.call(value), resolver, inner);
   }
-  throw new TypeError(`a ${typeof value} has no JSON`);
+  return record(value as Record<string, unknown>, resolver, inner);
 }
 
-function record(fields: Readonly<Record<string, unknown>>, resolver: MessageResolver): { [name: string]: Wire } {
+function record(
+  fields: Readonly<Record<string, unknown>>,
+  resolver: MessageResolver,
+  holders: readonly object[],
+): { [name: string]: Wire } {
   const out: { [name: string]: Wire } = {};
   for (const [name, value] of Object.entries(fields)) {
-    Object.defineProperty(out, name, { value: wire(value, resolver), enumerable: true, writable: true, configurable: true });
+    Object.defineProperty(out, name, {
+      value: written(value, resolver, holders),
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    });
   }
   return out;
 }

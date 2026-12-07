@@ -34,6 +34,7 @@ import {
   list,
   literal,
   long,
+  messageForm,
   object,
   ok,
   optionalField,
@@ -446,6 +447,69 @@ test("holds every value it makes to what it was made as, whatever plain JavaScri
   assert.throws(() => (issue.meta.allowed as string[]).push("c"), TypeError);
   allowed.push("c");
   assert.deepEqual(issue.meta.allowed, ["a", "b"]);
+});
+
+test("writes the duplicates of records in a message and as JSON, a bigint as the integer it is", () => {
+  // A record is held in metadata as its fields' values, and a record a binding hands over as an object.
+  const records = list(object(field("n", long()))).unique();
+  const issues = records.decode(parse('[{"n": 9007199254740993}, {"n": 9007199254740993}]')).issues;
+  const [duplicate] = issues ?? [];
+  assert.equal(duplicate?.message(), "must not contain duplicates: [[9007199254740993]]");
+  assert.equal(
+    JSON.stringify(issues),
+    '[{"path":"","code":"duplicate_element","messageKey":"duplicate_element","message":"must not contain duplicates: [[9007199254740993]]","meta":{"duplicates":[[9007199254740993]]}}]',
+  );
+  const handed = new Issue("duplicate_element", { meta: { duplicates: [{ n: 9007199254740993n }] } });
+  assert.equal(handed.message(), "must not contain duplicates: [{n: 9007199254740993}]");
+  assert.match(JSON.stringify(handed), /"meta":\{"duplicates":\[\{"n":9007199254740993\}\]\}/);
+});
+
+test("writes any value in a message without throwing, and says where it stopped", () => {
+  const cycle: unknown[] = [1];
+  cycle.push(cycle);
+  let deep: unknown = 0;
+  for (let i = 0; i < 20; i += 1) {
+    deep = [deep];
+  }
+  const throwing = { get a(): unknown { throw new Error("no"); } };
+  const revoked = Proxy.revocable({}, {});
+  revoked.revoke();
+  class Point {
+    readonly x = 1;
+    readonly y = 2;
+  }
+  const bare = Object.create(null) as Record<string, unknown>;
+  bare.a = 1;
+
+  assert.equal(messageForm(2n ** 70n), "1180591620717411303424");
+  assert.equal(messageForm({ a: 1n, b: [Decimal.parse("1.50")] }), "{a: 1, b: [1.50]}");
+  assert.equal(messageForm(new Map<unknown, unknown>([["k", 1n], [2n, "v"]])), "{k: 1, 2: v}");
+  assert.equal(messageForm(new Set([1, 2])), "[1, 2]");
+  assert.equal(messageForm(new Point()), "{x: 1, y: 2}");
+  assert.equal(messageForm(bare), "{a: 1}");
+  assert.equal(messageForm(LocalDate.parse("2026-12-07")), "2026-12-07");
+  assert.equal(messageForm(cycle), "[1, <cycle>]");
+  assert.equal(messageForm(deep), `${"[".repeat(16)}…${"]".repeat(16)}`);
+  assert.equal(messageForm(() => 1), "<function>");
+  assert.equal(messageForm(Symbol("s")), "Symbol(s)");
+  assert.equal(messageForm(undefined), "undefined");
+  assert.equal(messageForm(throwing), "<unreadable>");
+  assert.equal(messageForm(revoked.proxy), "<unreadable>");
+  const many = messageForm(Array.from({ length: 2000 }, (_, i) => i));
+  assert.ok(many.endsWith(", 998, …]"), many.slice(-20));
+});
+
+test("refuses metadata that holds itself, where the issue is made or where it is written as JSON", () => {
+  const record: Record<string, unknown> = {};
+  record.self = record;
+  assert.throws(() => new Issue("custom", { meta: { record } }), { name: "TypeError", message: /holds itself/ });
+
+  // A map is kept as it is, and is refused only where JSON is written: a message writes it.
+  const map = new Map<string, unknown>();
+  map.set("self", map);
+  const issue = new Issue("custom", { meta: { map } });
+  assert.equal(issue.message(Messages.english.withOverrides({ custom: "{map}" })), "{self: <cycle>}");
+  assert.throws(() => JSON.stringify(issue), { name: "TypeError", message: /holds itself/ });
 });
 
 test("refuses, when it is made, a value its type does not hold", () => {

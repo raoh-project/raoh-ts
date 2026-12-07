@@ -121,7 +121,17 @@ metadata value is written as the Raoh Specification observes it
 
 No number is rounded on the way out: an int64 beyond 2⁵³ is written with all its digits through
 `JSON.rawJSON`. On an engine that has no `JSON.rawJSON`, a number that a JavaScript number would
-change makes `JSON.stringify` throw a `RangeError`, rather than write another number.
+change makes `JSON.stringify` throw a `RangeError`, rather than write another number. JSON holds
+no value inside itself: an issue whose metadata holds an array or a plain object that holds itself
+is refused with a `TypeError` when it is made, and one that holds such a map or value of a class
+when it is written as JSON.
+
+A message writes each metadata value in its message form, which `messageForm` gives: the
+specification's forms for the types that have one, and for the values of the others that metadata
+holds a bigint in decimal, a set as a list, a map as `{key: value}` and a record as
+`{name: value}`. It never throws: a function is `<function>`, a value held in itself `<cycle>`, a
+value deeper than 16 or past the first 1000 a message writes `…`, and a value that throws when read,
+as a getter or a proxy may, `<unreadable>`.
 
 ## Combining decoders
 

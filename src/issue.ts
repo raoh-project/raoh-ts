@@ -191,14 +191,21 @@ export function failed(issues: Issues | Issue | readonly Issue[]): Failed {
 /**
  * `value` with every array and plain object in it copied and frozen: what an issue's metadata holds
  * is fixed with the issue, and what the caller handed over is left as it was. A value of a class is
- * kept as it is, as it keeps itself.
+ * kept as it is, as it keeps itself. An array or a plain object that holds itself is refused with a
+ * TypeError: no copy of it is finite, and no message or JSON writes it.
  */
-function frozen(value: unknown): unknown {
-  if (Array.isArray(value)) {
-    return Object.freeze(value.map(frozen));
+function frozen(value: unknown, holders: readonly object[] = []): unknown {
+  const isPlain = typeof value === "object" && value !== null && Object.getPrototypeOf(value) === Object.prototype;
+  if (!Array.isArray(value) && !isPlain) {
+    return value;
   }
-  if (typeof value === "object" && value !== null && Object.getPrototypeOf(value) === Object.prototype) {
-    return Object.freeze(Object.fromEntries(Object.entries(value).map(([name, each]) => [name, frozen(each)])));
+  const held = value as object;
+  if (holders.includes(held)) {
+    throw new TypeError("an issue's metadata holds itself");
   }
-  return value;
+  const inner = [...holders, held];
+  if (Array.isArray(held)) {
+    return Object.freeze(held.map((each) => frozen(each, inner)));
+  }
+  return Object.freeze(Object.fromEntries(Object.entries(held).map(([name, each]) => [name, frozen(each, inner)])));
 }

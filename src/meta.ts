@@ -123,21 +123,89 @@ export function compareCodePoints(a: string, b: string): number {
   return a.length - b.length < 0 ? -1 : a.length > b.length ? 1 : 0;
 }
 
+/** The most values one message form writes; past them, the rest of each list, set, map or record is `…`. */
+const MESSAGE_FORM_VALUES = 1000;
+
+/** How deep a message form goes into values held in values; a value below it is `…`. */
+const MESSAGE_FORM_DEPTH = 16;
+
 /**
- * How a metadata value is written in a message: a boolean, an integer or a string as it is, a
- * float and a decimal in their message forms, a list as `[a, b]`, and a temporal value as its
- * `toString` writes it.
+ * How a metadata value is written in a message.
+ *
+ * The specification's message forms are written as it says: a boolean, an integer and a string as
+ * they are, a float and a decimal in their message forms, a temporal value as its `toString`
+ * writes it, and a list as `[a, b]`. The metadata a decoder of this library holds includes values
+ * of types that have no message form there, which a message still writes: a bigint in decimal, a
+ * set as a list, a map as `{key: value}` and a record as `{name: value}`, every key and value in
+ * its message form.
+ *
+ * It answers for any value and never throws. A function is `<function>`, a value held in itself
+ * `<cycle>`, a value past the depth or the count a message writes `…`, and a value that throws
+ * when it is read, as a getter or a proxy may, `<unreadable>`.
  */
 export function messageForm(value: unknown): string {
-  if (Array.isArray(value)) {
-    return `[${value.map(messageForm).join(", ")}]`;
-  }
-  if (typeof value === "object" && value !== null && !hasOwnToString(value)) {
-    return JSON.stringify(value);
-  }
-  return String(value);
+  return form(value, [], { left: MESSAGE_FORM_VALUES });
 }
 
-function hasOwnToString(value: object): boolean {
-  return Object.getPrototypeOf(value) !== Object.prototype && Object.getPrototypeOf(value) !== null;
+function form(value: unknown, holders: readonly object[], budget: { left: number }): string {
+  budget.left -= 1;
+  switch (typeof value) {
+    case "string":
+      return value;
+    case "number":
+    case "bigint":
+    case "boolean":
+    case "undefined":
+    case "symbol":
+      return String(value);
+    case "function":
+      return "<function>";
+  }
+  if (value === null) {
+    return "null";
+  }
+  const held = value as object;
+  if (holders.includes(held)) {
+    return "<cycle>";
+  }
+  if (holders.length >= MESSAGE_FORM_DEPTH) {
+    return "…";
+  }
+  try {
+    const inner = [...holders, held];
+    const each = (values: Iterable<unknown>, write: (v: unknown) => string): string[] => {
+      const out: string[] = [];
+      for (const v of values) {
+        if (budget.left <= 0) {
+          out.push("…");
+          break;
+        }
+        out.push(write(v));
+      }
+      return out;
+    };
+    if (Array.isArray(held)) {
+      return `[${each(held, (v) => form(v, inner, budget)).join(", ")}]`;
+    }
+    if (held instanceof Map) {
+      const pairs = each(held, (pair) => {
+        const [key, v] = pair as [unknown, unknown];
+        return `${form(key, inner, budget)}: ${form(v, inner, budget)}`;
+      });
+      return `{${pairs.join(", ")}}`;
+    }
+    const toString = (held as { toString?: unknown }).toString;
+    if (typeof toString === "function" && toString !== Object.prototype.toString) {
+      return String(held);
+    }
+    if (Symbol.iterator in held) {
+      return `[${each(held as Iterable<unknown>, (v) => form(v, inner, budget)).join(", ")}]`;
+    }
+    const fields = each(Object.keys(held), (name) =>
+      `${String(name)}: ${form((held as Record<string, unknown>)[name as string], inner, budget)}`,
+    );
+    return `{${fields.join(", ")}}`;
+  } catch {
+    return "<unreadable>";
+  }
 }
