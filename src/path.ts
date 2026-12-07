@@ -13,10 +13,40 @@ export type Segment = string;
 
 /** Reads how deep a `Path` is; the class hands it over in its static block. */
 let depthIn: (path: Path) => number;
+/** Whether a value is a `Path` this copy's constructor made, asked of what it holds. */
+let isPathHere: (value: object) => boolean;
+
+/**
+ * Refuses `value` unless it is a path this copy made, before anything of it is read: where a
+ * decoder, a field or an issue is handed a path from outside the library, which is every place a
+ * class of the program's calls one with the path it was given.
+ *
+ * @throws {TypeError} where it is none
+ */
+export function pathArgument(value: unknown): asserts value is Path {
+  if (typeof value !== "object" || value === null || !isPathHere(value)) {
+    thisCopys(value as Path);
+  }
+}
 
 /** How many segments `path`, a path this library made, has. */
 export function depthOf(path: Path): number {
   return depthIn(path);
+}
+
+/** Reads the parent of a `Path`; the class hands it over in its static block. */
+let parentIn: (path: Path) => Path | undefined;
+
+/**
+ * Whether `path` is `ancestor` or below it, `steps` segments further down: the same path object
+ * reached by walking up, as a decoder makes a child of the path it was given.
+ */
+export function isBelow(path: Path, ancestor: Path, steps: number): boolean {
+  let at: Path | undefined = path;
+  for (let i = 0; i < steps && at !== undefined; i += 1) {
+    at = parentIn(at);
+  }
+  return at === ancestor;
 }
 
 /**
@@ -48,6 +78,8 @@ export class Path {
   static {
     tagged(this, "Path");
     depthIn = (path) => path.#depth;
+    isPathHere = (value) => #depth in value;
+    parentIn = (path) => path.#parent;
   }
 
   /** The path of the given segments, from the root; an index is its decimal text. */

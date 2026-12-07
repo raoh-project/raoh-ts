@@ -238,6 +238,29 @@ test("writes a value of the input model as the JSON text parse reads it back fro
   assert.equal(stringify({ x: 1, y: undefined, z: [2n, -0] }), '{"x":1,"z":[2,-0]}');
   assert.throws(() => stringify(undefined), TypeError);
   assert.throws(() => stringify([NaN]), TypeError);
+  // A value that holds a part in many places writes the part's text once: 20 levels, each holding
+  // the next twice, read the part at the bottom once, and 40 are refused for a text no string
+  // holds, without writing it out.
+  let read = 0;
+  let shared: unknown = new Proxy([1], {
+    getOwnPropertyDescriptor: (target, key) => {
+      read += 1;
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    },
+  });
+  for (let i = 0; i < 40; i += 1) {
+    if (i === 20) {
+      stringify(shared);
+      assert.ok(read < 10, `the bottom read ${read} times`);
+    }
+    shared = [shared, shared];
+  }
+  assert.throws(() => stringify(shared), { name: "RangeError", message: /longer than a string can be/ });
+  // Where a part held twice nests too deep is told by where it is held, in either order.
+  const part = arrays(998);
+  assert.throws(() => stringify([part, [[part]]]), TypeError);
+  assert.throws(() => stringify([[[part]], part]), TypeError);
+  assert.equal(stringify([part, [part]]).length, 2 * 1998 + 5);
 });
 
 test("reads a number JSON.rawJSON made as the number it is written as", () => {
@@ -726,6 +749,19 @@ test("reads through lazy a value nested as deep as parse reads, and gives an iss
   assert.throws(() => loop.decode("x"), { name: "TypeError", message: /within itself/ });
   assert.equal(lazy(() => lazy(() => int())).decode(1).issues, undefined);
   assert.throws(() => lazy(1 as never), TypeError);
+
+  // A decoder of the program's that reads each part with decode starts each at the root, and the
+  // lazy decoder holding it still counts how deep the part is in the whole: 5000 levels give the
+  // issue rather than overflow.
+  const parts: Decoder<unknown> = lazy(() =>
+    decoder((input) => {
+      if (!Array.isArray(input)) {
+        return ok(input);
+      }
+      const read = parts.decode(input[0]);
+      return read.issues === undefined ? ok([read.value]) : read;
+    }));
+  assert.equal(parts.decode(arrays(5000)).issues?.list[0]?.messageKey, INVALID_FORMAT_DEPTH);
 });
 
 test("calls a decoder's own decodeAt and a field's own readAt where its class has one", () => {

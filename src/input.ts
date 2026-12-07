@@ -277,14 +277,35 @@ export function parse(text: string): unknown {
  * @throws {TypeError} for `undefined` where a value has to be, a hole in an array, a number that is
  *   NaN or an infinity, a string or member name holding an unpaired surrogate, and any value that
  *   is no value of the input model
+ * @throws {RangeError} for a value whose text, its shared parts written wherever they are held, is
+ *   longer than a string can be
  */
 export function stringify(value: unknown): string {
-  const out: string[] = [];
-  write(value, out, 0);
-  return out.join("");
+  try {
+    return textOf(value, 0, new Map()).text;
+  } catch (e) {
+    // What a value shares can make a text longer than a string the engine holds, which it says
+    // with a RangeError of its own; the depth is bounded, so the stack is not what ran out.
+    if (e instanceof RangeError) {
+      throw new RangeError("the JSON text of the value is longer than a string can be", { cause: e });
+    }
+    throw e;
+  }
 }
 
-function write(value: unknown, out: string[], depth: number): void {
+/** The text of an array or object, and how many levels of arrays and objects nest within it. */
+interface Written {
+  readonly text: string;
+  readonly height: number;
+}
+
+/**
+ * The text of `value`, at `depth` in the whole. An array or object held in many places is written
+ * once, its text kept in `written`: what it writes depends on what it holds alone, and where it is
+ * held decides only whether it nests too deep. So a value that shares its parts is written in time
+ * that grows with its parts and the length of its text, not with the places they are held.
+ */
+function textOf(value: unknown, depth: number, written: Map<object, Written>): Written {
   if (depth > DEPTH) {
     throw new TypeError(`nesting deeper than ${DEPTH}`);
   }
@@ -292,45 +313,51 @@ function write(value: unknown, out: string[], depth: number): void {
     case "missing":
       throw new TypeError("an absent value has no JSON text");
     case "null":
-      out.push("null");
-      return;
+      return { text: "null", height: 0 };
     case "boolean":
-      out.push(value ? "true" : "false");
-      return;
+      return { text: value ? "true" : "false", height: 0 };
     case "string":
-      out.push(JSON.stringify(value));
-      return;
+      return { text: JSON.stringify(value), height: 0 };
     case "number": {
       const lexeme = lexemeOf(value);
       if (lexeme === undefined) {
         throw new TypeError(`${String(value)} is in no JSON text`);
       }
-      out.push(lexeme);
-      return;
+      return { text: lexeme, height: 0 };
     }
-    case "array": {
-      out.push("[");
-      elementsOf(value as unknown[]).forEach((item, i) => {
-        if (i > 0) {
-          out.push(",");
+    default: {
+      const kept = written.get(value as object);
+      if (kept !== undefined) {
+        if (depth + kept.height > DEPTH) {
+          throw new TypeError(`nesting deeper than ${DEPTH}`);
         }
-        write(item, out, depth + 1);
-      });
-      out.push("]");
-      return;
-    }
-    case "object": {
-      out.push("{");
-      membersOf(value as object).forEach(([name, member], i) => {
-        if (i > 0) {
-          out.push(",");
-        }
-        out.push(JSON.stringify(name), ":");
-        write(member, out, depth + 1);
-      });
-      out.push("}");
+        return kept;
+      }
+      const made = containerText(value as object, depth, written);
+      written.set(value as object, made);
+      return made;
     }
   }
+}
+
+/** The text of `value`, an array or an object of the input model, at `depth`. */
+function containerText(value: object, depth: number, written: Map<object, Written>): Written {
+  const parts: string[] = [];
+  let height = 0;
+  if (Array.isArray(value)) {
+    for (const item of elementsOf(value)) {
+      const part = textOf(item, depth + 1, written);
+      parts.push(part.text);
+      height = Math.max(height, part.height + 1);
+    }
+    return { text: `[${parts.join(",")}]`, height };
+  }
+  for (const [name, member] of membersOf(value)) {
+    const part = textOf(member, depth + 1, written);
+    parts.push(`${JSON.stringify(name)}:${part.text}`);
+    height = Math.max(height, part.height + 1);
+  }
+  return { text: `{${parts.join(",")}}`, height };
 }
 
 /**

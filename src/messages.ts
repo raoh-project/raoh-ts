@@ -1,15 +1,26 @@
 // Writing an issue's message in a person's language.
 
-import { members, string, text } from "./arguments.ts";
-import { privately, token } from "./copy.ts";
-import { inWords } from "./data.ts";
+import { func, members, string, text, withMethods } from "./arguments.ts";
+import { ofThisCopy, privately, token } from "./copy.ts";
+import { inWords, inheritedProperty } from "./data.ts";
 import { CATALOG } from "./catalog.ts";
-import type { Issue } from "./issue.ts";
+import { Issue } from "./issue.ts";
 import { messageForm } from "./meta.ts";
 
 /** Writes the sentence for an issue that carries no message of its own. */
 export interface MessageResolver {
   resolve(issue: Issue): string;
+}
+
+/**
+ * How `resolver` writes a sentence: its `resolve`, a method it or its class holds, asked for once
+ * here, so that a getter of the program's named `resolve` is refused and not run.
+ *
+ * @throws {TypeError} where it has no such method
+ */
+export function resolverOf(resolver: MessageResolver): (issue: Issue) => string {
+  const resolve = inheritedProperty(withMethods(resolver, "a message resolver", "resolve"), "resolve") as MessageResolver["resolve"];
+  return (issue) => string(resolve.call(resolver, issue), "the sentence a message resolver writes");
 }
 
 /** The message key of an issue for text that is not JSON, which the specification leaves outside its input model. */
@@ -119,7 +130,7 @@ export class Messages implements MessageResolver {
    * sentence it has for them, and still lets a catalogue that does have a template for one win.
    */
   withFallback(fallback: (issue: Issue) => string): Messages {
-    return new Messages(token, this.#templates, this.#parent, fallback);
+    return new Messages(token, this.#templates, this.#parent, func<(issue: Issue) => string>(fallback, "withFallback's argument"));
   }
 
   /** A layer of `overrides`, keyed by message key or code, over this catalogue. */
@@ -156,6 +167,9 @@ export class Messages implements MessageResolver {
   }
 
   resolve(issue: Issue): string {
+    if (!ofThisCopy(issue, Issue, "Issue")) {
+      throw new TypeError(`a catalogue writes the sentence of an Issue, not of ${inWords(issue)}`);
+    }
     let fallback: ((issue: Issue) => string) | undefined;
     for (let layer: Messages | undefined = this; layer !== undefined; layer = layer.#parent) {
       const template = layer.#templates.get(issue.messageKey) ?? layer.#templates.get(issue.code);
@@ -164,7 +178,9 @@ export class Messages implements MessageResolver {
       }
       fallback ??= layer.#fallback;
     }
-    return fallback === undefined ? `validation failed: ${issue.code}` : fallback(issue);
+    return fallback === undefined
+      ? `validation failed: ${issue.code}`
+      : string(fallback(issue), "the sentence withFallback's function writes");
   }
 }
 

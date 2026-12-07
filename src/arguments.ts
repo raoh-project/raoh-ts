@@ -120,6 +120,42 @@ export function members(record: unknown, what: string): [string, unknown][] {
   return out;
 }
 
+/**
+ * `value`, a function, which the library calls where the operation says it does and nowhere else.
+ *
+ * @throws {TypeError} where it is not a function
+ */
+export function func<F extends Function>(value: unknown, what: string): F {
+  if (typeof value !== "function") {
+    throw new TypeError(`${what} is a function, not ${inWords(value)}`);
+  }
+  return value as F;
+}
+
+/**
+ * `value`, an object of the program's with the methods `names`, each a function it or its class
+ * holds as a value: a decoder, an encoder, a resolver of messages. Each method is asked for where
+ * the library calls it, as the class says; one a getter computes is code and no method, and is
+ * refused here, before it would run.
+ *
+ * @throws {TypeError} where it is no object, or a method is missing or a getter
+ */
+export function withMethods<T>(value: unknown, what: string, ...names: string[]): T {
+  if ((typeof value !== "object" && typeof value !== "function") || value === null) {
+    throw new TypeError(`${what} is an object with ${names.join(" and ")}, not ${inWords(value)}`);
+  }
+  for (const name of names) {
+    const found = inheritedProperty(value, name);
+    if (found === GETTER) {
+      throw new TypeError(`${what} has a getter as ${name}, which is code and no method`);
+    }
+    if (typeof found !== "function") {
+      throw new TypeError(`${what} has no method ${name}, but ${inWords(found)}`);
+    }
+  }
+  return value as T;
+}
+
 /** The sentence given to an operation, where one is. */
 export function message(value: unknown): string | undefined {
   return value === undefined ? undefined : text(value, "a message");

@@ -1,7 +1,7 @@
 // Encoders: writing a value as JSON.
 
-import { option, text } from "./arguments.ts";
-import { inWords } from "./data.ts";
+import { func, option, text, withMethods } from "./arguments.ts";
+import { inWords, inheritedProperty } from "./data.ts";
 
 /** A value JSON can carry. */
 export type Json = null | boolean | number | string | readonly Json[] | { readonly [member: string]: Json };
@@ -22,9 +22,21 @@ export interface Property<T> {
   write(value: T): Json;
 }
 
+/**
+ * How `encoder` writes, read once where it is given, as the object encoder reads a property: an
+ * encoder changed afterwards changes nothing it writes.
+ */
+function writerOf<P>(encoder: Encoder<P>): (value: P) => Json {
+  const encode = inheritedProperty(withMethods(encoder, "an encoder", "encode"), "encode") as Encoder<P>["encode"];
+  return (value) => encode.call(encoder, value);
+}
+
 /** A member `name` holding what `encoder` writes of what `getter` reads of the value. */
 export function property<T, P>(name: string, getter: (value: T) => P, encoder: Encoder<P>): Property<T> {
-  return { name: text(name, "a property name"), write: (value) => encoder.encode(getter(value)) };
+  const given = text(name, "a property name");
+  const read = func<(value: T) => P>(getter, `the getter of ${given}`);
+  const write = writerOf(encoder);
+  return { name: given, write: (value) => write(read(value)) };
 }
 
 /**
@@ -37,11 +49,14 @@ export function propertyWithDefault<T, P>(
   encoder: Encoder<P>,
   fallback: P,
 ): Property<T> {
+  const given = text(name, "a property name");
+  const read = func<(value: T) => P | null | undefined>(getter, `the getter of ${given}`);
+  const write = writerOf(encoder);
   return {
-    name: text(name, "a property name"),
+    name: given,
     write: (value) => {
-      const read = getter(value);
-      return encoder.encode(read === null || read === undefined ? fallback : read);
+      const got = read(value);
+      return write(got === null || got === undefined ? fallback : got);
     },
   };
 }

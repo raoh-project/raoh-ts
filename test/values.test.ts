@@ -19,13 +19,16 @@ import {
   ValueSet,
   decimal,
   decoder,
+  dict,
   discriminate,
   encode,
   enumOf,
   failed,
   field,
+  flat,
   float,
   int,
+  issueWire,
   list,
   literal,
   long,
@@ -33,6 +36,8 @@ import {
   object,
   ok,
   oneOf,
+  optionalNullableField,
+  presentWith,
   type Result,
   same,
   strict,
@@ -354,6 +359,15 @@ function nested(levels: number, inside: unknown = 0): unknown {
   return value;
 }
 
+/** How many levels of `said`, what a decoder said of `input`, are said rather than `input` as it is. */
+function saidLevels(said: unknown, input: unknown): number {
+  let levels = 0;
+  for (let s = said, i = input; Array.isArray(s) && s !== i && s.length > 0; s = s[0], i = (i as unknown[])[0]) {
+    levels += 1;
+  }
+  return levels;
+}
+
 test("keeps the JSON of every issue within the bound, whatever it is made of", () => {
   // Metadata made of the metadata of issues made already, each held and not read again.
   let meta: Readonly<Record<string, unknown>> = {};
@@ -654,6 +668,46 @@ test("reads the arrays and options a program configures the library with by what
   for (const read of [() => new Issues(arrayLike), () => list(int()).containsAll(arrayLike), () => strict(int(), arrayLike)]) {
     assert.throws(read, { name: "TypeError", message: /is an array, not an Object/ });
   }
+
+  // A function, a decoder, an encoder, a resolver, a path, an issue or a decimal is refused where
+  // it is given unless it is one, before anything of it is read: what is read of this object runs
+  // never, which throws no TypeError.
+  const unread = Object.create(new Proxy({}, { get: never, has: never })) as never;
+  const methodAsGetter = (name: string) =>
+    Object.defineProperty({ decodeAt: never, metaValue: never, encode: never, resolve: never }, name, { get: never }) as never;
+  for (const read of [
+    () => decoder(unread),
+    () => int().map(unread),
+    () => int().flatMap(unread),
+    () => int().refine(unread, issue),
+    () => int().refine(() => true, unread),
+    () => int().recoverWith(unread),
+    () => lazy(unread),
+    () => lazy(() => unread).decode(1),
+    () => list(unread),
+    () => list(methodAsGetter("decodeAt")),
+    () => field("a", unread),
+    () => oneOf(int(), unread),
+    () => object(unread),
+    () => encode.property("a", unread, encode.string()),
+    () => encode.property("a", (value: string) => value, unread),
+    () => encode.property("a", (value: string) => value, methodAsGetter("encode")),
+    () => Messages.english.withFallback(unread),
+    () => new Issue("custom").message(unread),
+    () => new Issue("custom").message(methodAsGetter("resolve")),
+    () => Messages.english.resolve(unread),
+    () => issueWire(unread),
+    () => int().decodeAt(1, unread),
+    () => field("a", int()).readAt({ a: 1 }, unread),
+    () => issue.under(unread),
+    () => new Issues([issue]).under(unread),
+    () => Decimal.of(unread),
+    () => Decimal.of(1).compare(unread),
+    () => Decimal.of(1).isMultipleOf(unread),
+  ]) {
+    assert.throws(read, TypeError);
+  }
+  assert.equal(Decimal.of(1).equals(unread), false);
 });
 
 test("says the value a list decoder gave as its check reads it, each part once", () => {
@@ -694,6 +748,41 @@ test("says the value a list decoder gave as its check reads it, each part once",
   }
   const through: Through = new Through((input) => ok(input as unknown[]), lazy(() => through));
   assert.ok(Array.isArray(through.metaValue(nested(5000, []) as unknown[])));
+  // A check keeps the class, and so how the class says its values.
+  assert.deepEqual(itemized.minSize(0).metaValue([1]), { items: [1] });
+
+  // Every decoder whose values hold what another gave says them as that one does: a float32 is
+  // said as the float it is wherever a map, an object's fields, a set, a refinement or a strict
+  // object holds it.
+  const x = Math.fround(0.1);
+  const expected = (holder: Decoder<unknown>, value: unknown) =>
+    list(holder).contains(value).decode([]).issues?.list[0]?.message();
+  assert.equal(expected(dict(float()).minSize(0), new Map([["a", x]])), "must contain {a: 0.1}");
+  assert.equal(
+    expected(object(field("a", float()), optionalNullableField("b", float())).strict(), [x, presentWith(x)]),
+    "must contain [0.1, {state: present, value: 0.1}]",
+  );
+  assert.equal(expected(object(flat(object(field("c", float())))), [[x]]), "must contain [[0.1]]");
+  assert.equal(expected(list(float()).toSet(), ValueSet.of([x])), "must contain [0.1]");
+  assert.equal(expected(float().refine(() => true, new Issue("custom")), x), "must contain 0.1");
+
+  // A saying thrown out of, and caught by a class of the program's, keeps how deep it went: the
+  // list holding a part 995 levels deep is cut 6 levels down, and said whole 1 level down.
+  class Catching extends ListDecoder<unknown> {
+    override metaValue(value: unknown[]): unknown {
+      try {
+        return super.metaValue(value);
+      } catch {
+        return "caught";
+      }
+    }
+  }
+  const catching: Catching = new Catching((input) => ok(input as unknown[]), lazy(() => catching));
+  const throwing = new Proxy([], { ownKeys: never });
+  const held = [nested(995, []), throwing];
+  const caught = catching.metaValue([nested(5, held), held]) as unknown[][];
+  assert.equal(caught[1]?.[1], "caught");
+  assert.equal(saidLevels(caught[1]?.[0], held[0]), 995);
 
   // A list held in many places is asked once whether it has a hole: a proxy counts the asking.
   let asked = 0;
@@ -711,13 +800,6 @@ test("says the value a list decoder gave as its check reads it, each part once",
   // either order.
   const tree: ListDecoder<unknown> = list(lazy(() => tree));
   const deepShared = nested(994, []);
-  const saidLevels = (said: unknown, input: unknown): number => {
-    let levels = 0;
-    for (let s = said, i = input; Array.isArray(s) && s !== i && s.length > 0; s = s[0], i = (i as unknown[])[0]) {
-      levels += 1;
-    }
-    return levels;
-  };
   const near = nested(2, deepShared);
   const far = nested(9, deepShared);
   for (const [sides, levels] of [

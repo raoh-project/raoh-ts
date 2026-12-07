@@ -189,14 +189,23 @@ parameter: an array of allowed values, symbols, known fields, required elements,
 segments by its indexes, so its `map` and iterator are never called, and an object of options, an
 issue's init, a property of an encoder and the overrides of a catalogue by the properties it holds.
 An element, option or member that is a getter, and an array that is no array, are refused with a
-`TypeError` where they are given. `ValueSet.of` reads an iterable that is no array by its iterator,
-which is what it takes. A list decoder's `metaValue` reads each list by its indexes too, so what an
-issue says of a required element is what was compared, and a list held in many places is said once
-for each decoder that says it. One `metaValue` called from outside any other is one saying, which
-every `metaValue` it reaches is part of: a class of the program's that extends a list decoder and
-calls `super.metaValue`, and the decoders within a `lazy` one, so that what is shared is said once
-and a lazy decoder says no deeper than it reads. A `Proxy` is what JavaScript leaves no way around:
-it is read through its traps.
+`TypeError` where they are given. So is a function that is none, and a decoder, a field, an encoder
+or a message resolver that lacks a method it is asked for or has a getter in its place: each method
+is read as a value, once, and only called. A path, an issue or a decimal handed to a method that
+takes one is refused unless this copy of the library made it, before anything of it is read.
+`ValueSet.of` reads an iterable that is no array by its iterator, which is what it takes. A list
+decoder's `metaValue` reads each list by its indexes too, so what an issue says of a required
+element is what was compared, and a list held in many places is said once for each decoder that
+says it. Every decoder whose values hold what other decoders gave says them as those decoders do: a
+map by its value decoder, an object's values by their fields, a set by its element decoder, and a
+`refine`, a `strict` object, `nullable`, `withDefault` and `recover` as the decoder they wrap; a
+check keeps the class of the decoder it is added to, and so how it says its values. `map`,
+`flatMap`, `oneOf` and the discriminated unions give a value no one decoder gave, and say it as it
+is. One `metaValue` called from outside any other is one saying, which every `metaValue` it
+reaches is part of: a class of the program's that extends a list decoder and calls
+`super.metaValue`, and the decoders within a `lazy` one, so that what is shared is said once and a
+lazy decoder says no deeper than it reads. A `Proxy` is what JavaScript leaves no way around: it is
+read through its traps.
 
 Comparing is another question: what the program's values mean is the program's to say. `same`,
 and so `unique`, `contains`, `containsAll` and `ValueSet`, compares two values of the model as the
@@ -265,10 +274,13 @@ const category: Decoder<Category> = object(field("name", string()), field("child
 Such a decoder reads the input one call within another, so `lazy` bounds how deep it reads as
 `parse` bounds the text it reads: a value it reaches more than 1000 levels down gives
 `invalid_format` there, under the message key `invalid_format.depth` (`INVALID_FORMAT_DEPTH`), and
-says no more of it, so the stack does not overflow. Each of this library's decoders a level of the
+says no more of it, so the stack does not overflow. How deep a value is counts through every
+`decode` a decoder of the program's calls within it to read a part, which starts a path of its own
+at the root: such a part is a level below the lazy decoder that reads its whole, however it was
+read. Each of this library's decoders a level of the
 input passes through costs the stack one call, a decoder of a class of the program's that defines
 its own `decodeAt` two. With Node's default stack, a decoder made of a few of them a level reads
-1000 levels before it is compiled and leaves room for over a thousand calls of its caller's. A
+1000 levels before it is compiled and leaves room for a thousand calls of its caller's. A
 recursion written without `lazy`, as a function given to `decoder` that calls the decoder again,
 has no such bound. A lazy decoder that reads its input again at the same place within itself,
 reading nothing below it, would never end, and is refused with a `TypeError` where it does. What
@@ -295,7 +307,10 @@ has already been rounded. Read the text with `parse` where that matters.
 rule, so that whatever it writes `parse` reads back as the value it was:
 each number as its lexeme and each object's members in order. It is how a value is handed on to
 something that reads JSON text, without a number rounded or a member moved, which
-`JSON.stringify` does to a `Map` and to an object's integer-like member names.
+`JSON.stringify` does to a `Map` and to an object's integer-like member names. An array or object
+held in many places is written once and its text used wherever it is held, so a value that shares
+its parts is written in time that grows with its parts and its text; one whose text is longer than
+a string can be is refused with a `RangeError`.
 
 The values a decoder gives are a `number` for `int`, `float` and `double`, a `bigint` for `long`, a
 `Decimal` (a coefficient and a scale) for `decimal`, a `ValueSet` for `toSet`, which tells +0 from

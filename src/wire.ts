@@ -12,7 +12,8 @@ import type { Decimal } from "./decimal.ts";
 import { aNameOf, elementAt, ownProperties } from "./data.ts";
 import { type Float, floatJson } from "./float.ts";
 import { JsonNumber } from "./input.ts";
-import { type Issue, type Issues, issuesOf } from "./issue.ts";
+import { ofThisCopy } from "./copy.ts";
+import { Issue, type Issues, issuesOf } from "./issue.ts";
 import { type MessageResolver, Messages } from "./messages.ts";
 import { holdsOthers, isHeld, lexemeText, metaKindOf, setMembers } from "./metadata.ts";
 import type { Temporal } from "./temporal.ts";
@@ -42,12 +43,16 @@ export interface IssueWire extends NestedIssueWire {
  * `resolver` writes it (or as it was given), and its metadata, each value as its observation.
  */
 export function issueWire(issue: Issue, resolver: MessageResolver = Messages.english): IssueWire {
+  // nestedIssueWire refuses what is no Issue before messageKey is read.
   const { path, code, message, meta } = nestedIssueWire(issue, resolver);
   return { path, code, messageKey: issue.messageKey, message, meta };
 }
 
 /** `issue` as JSON where it is held in another issue's metadata: everything but its message key. */
 export function nestedIssueWire(issue: Issue, resolver: MessageResolver = Messages.english): NestedIssueWire {
+  if (!ofThisCopy(issue, Issue, "Issue")) {
+    throw new TypeError(`the JSON of an issue is written of an Issue, not of ${aNameOf(issue)}`);
+  }
   return {
     path: issue.path.toString(),
     code: issue.code,

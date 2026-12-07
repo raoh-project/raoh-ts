@@ -1,7 +1,7 @@
 // What a decoder that fails gives, and what decoding comes to.
 
-import { type MessageResolver, Messages } from "./messages.ts";
-import { Path, heldPath } from "./path.ts";
+import { type MessageResolver, Messages, resolverOf } from "./messages.ts";
+import { Path, heldPath, pathArgument } from "./path.ts";
 import { type IssueWire, issueWire } from "./wire.ts";
 import { isExactly, isMadeAs, madeHere, ofThisCopy, tagged } from "./copy.ts";
 import { elements, option, text } from "./arguments.ts";
@@ -60,7 +60,7 @@ export class Issue {
 
   /** The sentence for the issue: the one it was given, or the one `resolver` writes. */
   message(resolver: MessageResolver = Messages.english): string {
-    return this.givenMessage ?? resolver.resolve(this);
+    return this.givenMessage ?? resolverOf(resolver)(this);
   }
 
   /** The same issue with `message` as its sentence. */
@@ -70,6 +70,7 @@ export class Issue {
 
   /** The same issue, its path read as starting at `base`. */
   under(base: Path): Issue {
+    pathArgument(base);
     return base.isRoot ? this : this.#with({ path: base.concat(this.path) });
   }
 
@@ -133,6 +134,7 @@ export class Issues implements Iterable<Issue> {
 
   /** The same issues, their paths read as starting at `base`. */
   under(base: Path): Issues {
+    pathArgument(base);
     return base.isRoot ? this : new Issues(this.#list.map((issue) => issue.under(base)));
   }
 

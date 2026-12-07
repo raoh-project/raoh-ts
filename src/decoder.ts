@@ -1,12 +1,13 @@
 // A value that describes how to read an input, and the ways decoders compose.
 
-import { message as givenMessage, string } from "./arguments.ts";
-import { inWords } from "./data.ts";
+import { func, message as givenMessage, string, withMethods } from "./arguments.ts";
+import { hasHole, inWords, inheritedProperty } from "./data.ts";
+import { ofThisCopy } from "./copy.ts";
 import { DEPTH, parse } from "./input.ts";
 import { Issue, Issues, type Result, failed, ok } from "./issue.ts";
 import { INVALID_FORMAT_DEPTH, INVALID_FORMAT_JSON } from "./messages.ts";
 import { described } from "./metadata.ts";
-import { Path, depthOf } from "./path.ts";
+import { Path, depthOf, isBelow, pathArgument } from "./path.ts";
 
 /** How a decoder reads an input at a path. */
 export type Run<T> = (input: unknown, path: Path) => Result<T>;
@@ -16,25 +17,37 @@ let runOfChain: <T>(chain: Chain<T>) => Run<T>;
 let runOfAround: <T>(around: Around<T>) => Run<T>;
 
 /**
- * How `decoder` reads, as a decoder that holds it calls it. Where this library made `decoder` and its
- * class reads as the library's does, that is how it reads, called with no call of `decodeAt` in
- * between, so that each decoder a level of the input passes through costs the stack one call; a
- * decoder of any other class is called through its `decodeAt`.
+ * `value`, a decoder given to the library: an object with the methods `decodeAt` and `metaValue`,
+ * of this library's classes, one extending them, or another copy's.
+ *
+ * @throws {TypeError} where it is none
  */
-export function readerOf<T>(decoder: Decoder<T>): Run<T> {
-  if (decoder instanceof Chain && decoder.decodeAt === Chain.prototype.decodeAt) {
-    return runOfChain(decoder);
-  }
-  if (decoder instanceof Around && decoder.decodeAt === Around.prototype.decodeAt) {
-    return runOfAround(decoder);
-  }
-  return decoder.decodeAt.bind(decoder);
+export function decoderOf<T>(value: unknown, what: string): Decoder<T> {
+  return withMethods(value, what, "decodeAt", "metaValue");
 }
 
 /**
- * What a decoder made of a list it said: `said`, and `below`, how many lazy decoders deep under the
- * list the saying went. Made where no lazy decoder stopped, it holds wherever the list is no deeper
- * than the bound less `below`, since nothing in it depends on its depth.
+ * How `decoder` reads, as a decoder that holds it calls it; `decoder` is read as {@link decoderOf}
+ * reads it. Where this library made `decoder` and its class reads as the library's does, that is
+ * how it reads, called with no call of `decodeAt` in between, so that each decoder a level of the
+ * input passes through costs the stack one call; a decoder of any other class is called through
+ * its `decodeAt`.
+ */
+export function readerOf<T>(decoder: Decoder<T>, what = "a decoder"): Run<T> {
+  const decodeAt = inheritedProperty(decoderOf(decoder, what), "decodeAt") as Decoder<T>["decodeAt"];
+  if (decoder instanceof Chain && decodeAt === Chain.prototype.decodeAt) {
+    return runOfChain(decoder);
+  }
+  if (decoder instanceof Around && decodeAt === Around.prototype.decodeAt) {
+    return runOfAround(decoder);
+  }
+  return decodeAt.bind(decoder);
+}
+
+/**
+ * What a decoder made of a list, a map or a tuple it said: `said`, and `below`, how many lazy
+ * decoders deep under it the saying went. Made where no lazy decoder stopped, it holds wherever the
+ * holder is no deeper than the bound less `below`, since nothing in it depends on its depth.
  */
 interface Said {
   readonly said: unknown;
@@ -49,10 +62,10 @@ interface Said {
  * is.
  */
 export interface MetaReading {
-  /** What each decoder said of each list where no lazy decoder stopped. */
-  readonly said: Map<object, Map<Decoder<unknown>, Said>>;
-  /** What each decoder said of each list where one did, by the depth it was said at. */
-  readonly stopped: Map<object, Map<Decoder<unknown>, Map<number, unknown>>>;
+  /** What each decoder said of each holder where no lazy decoder stopped. */
+  readonly said: Map<object, Map<object, Said>>;
+  /** What each decoder said of each holder where one did, by the depth it was said at. */
+  readonly stopped: Map<object, Map<object, Map<number, unknown>>>;
   /** Whether each list read has a hole, asked once however many places hold it. */
   readonly holes: Map<object, boolean>;
   /** How many lazy decoders the saying is within now. */
@@ -97,8 +110,57 @@ export function inOneSaying<R>(say: () => R): R {
   }
 }
 
-/** What `decoder`, a list decoder, says of `list` in `now` at its depth, if it has said it. */
-export function saidBefore(now: MetaReading, decoder: Decoder<unknown>, list: object): { readonly said: unknown } | undefined {
+/**
+ * What `decoder` says of `holder`, a list, a map or the values of an object's fields, within the
+ * saying under way, or a new one where none is: what it said of it before, where that holds at the
+ * depth the saying is at, and otherwise what `say` makes of it, kept for each place `holder` is held
+ * again. Every decoder whose values hold others says them through this, so that whatever holds a
+ * part many times says it once, and how deep a lazy decoder below it stopped is recorded whatever
+ * holds it. Where `say` throws, as the program's code it reaches may, the depth it went to is kept
+ * as reached all the same.
+ */
+export function sayHolder<D extends object, H extends object>(
+  decoder: D,
+  holder: H,
+  say: (this: D, holder: H) => unknown,
+): unknown {
+  const { now, began } = beginSaying();
+  let outer: number | undefined;
+  try {
+    const before = saidBefore(now, decoder, holder);
+    if (before !== undefined) {
+      return before.said;
+    }
+    outer = startSaid(now);
+    const said = say.call(decoder, holder);
+    const reached = now.reached;
+    now.reached = Math.max(outer, reached);
+    outer = undefined;
+    keep(now, decoder, holder, said, reached);
+    return said;
+  } finally {
+    if (outer !== undefined) {
+      now.reached = Math.max(outer, now.reached);
+    }
+    if (began) {
+      endSaying();
+    }
+  }
+}
+
+/** Whether `list` has a hole, asked once within the saying under way however many places hold it. */
+export function holeIn(list: readonly unknown[]): boolean {
+  const holes = reading?.holes;
+  let hole = holes?.get(list);
+  if (hole === undefined) {
+    hole = hasHole(list);
+    holes?.set(list, hole);
+  }
+  return hole;
+}
+
+/** What `decoder` says of `list` in `now` at its depth, if it has said it. */
+function saidBefore(now: MetaReading, decoder: object, list: object): { readonly said: unknown } | undefined {
   const kept = now.said.get(list)?.get(decoder);
   if (kept !== undefined && now.depth + kept.below <= DEPTH) {
     now.reached = Math.max(now.reached, now.depth + kept.below);
@@ -113,25 +175,17 @@ export function saidBefore(now: MetaReading, decoder: Decoder<unknown>, list: ob
 }
 
 /**
- * Begins saying a list in `now`: what {@link keepSaid} is handed back once the list is said, so that
- * what is kept is said once for every depth at which a lazy decoder below stops, and once for all
- * the others.
+ * Begins saying a holder in `now`, giving how deep the saying had gone, so that what is kept is said
+ * once for every depth at which a lazy decoder below stops, and once for all the others.
  */
-export function startSaid(now: MetaReading): number {
+function startSaid(now: MetaReading): number {
   const outer = now.reached;
   now.reached = now.depth;
   return outer;
 }
 
-/** Keeps what `decoder` said of `list` in `now`, for each place `list` is held again. */
-export function keepSaid(now: MetaReading, decoder: Decoder<unknown>, list: object, said: unknown, outer: number): unknown {
-  const reached = now.reached;
-  now.reached = Math.max(outer, reached);
-  keep(now, decoder, list, said, reached);
-  return said;
-}
-
-function keep(now: MetaReading, decoder: Decoder<unknown>, list: object, said: unknown, reached: number): void {
+/** Keeps what `decoder` said of `list`, a holder, in `now`, for each place it is held again. */
+function keep(now: MetaReading, decoder: object, list: object, said: unknown, reached: number): void {
   if (reached <= DEPTH) {
     let byDecoder = now.said.get(list);
     if (byDecoder === undefined) {
@@ -200,6 +254,7 @@ export abstract class Decoder<T> {
 
   /** A decoder giving what `f` makes of this one's value. */
   map<U>(f: (value: T) => U): Decoder<U> {
+    func(f, "map's argument");
     const reads = readerOf(this);
     return decoder((input, path) => {
       const read = reads(input, path);
@@ -213,6 +268,7 @@ export abstract class Decoder<T> {
    * read as relative to where this decoder is.
    */
   flatMap<U>(f: (value: T) => Result<U>): Decoder<U> {
+    func(f, "flatMap's argument");
     const reads = readerOf(this);
     return decoder((input, path) => {
       const read = reads(input, path);
@@ -229,7 +285,13 @@ export abstract class Decoder<T> {
    * given at this decoder's path, or below it where it has a path of its own.
    */
   refine(predicate: (value: T) => boolean, issue: Issue | ((value: T) => Issue)): Decoder<T> {
-    return this.flatMap((value) => (predicate(value) ? ok(value) : failed(typeof issue === "function" ? issue(value) : issue)));
+    func(predicate, "refine's predicate");
+    if (typeof issue !== "function" && !ofThisCopy(issue, Issue, "Issue")) {
+      throw new TypeError(`refine's issue is an Issue or a function, not ${inWords(issue)}`);
+    }
+    // The value it gives is the one this decoder gave, and is said as this decoder says it.
+    const refined = this.flatMap((value) => (predicate(value) ? ok(value) : failed(typeof issue === "function" ? issue(value) : issue)));
+    return new Around(this as Decoder<NonNullable<T>>, readerOf(refined));
   }
 
   /** A decoder giving `null` for a JSON null, and reading anything else, absence included, with this one. */
@@ -268,7 +330,7 @@ export class Chain<T> extends Decoder<T> {
 
   constructor(run: Run<T>) {
     super();
-    this.#run = run;
+    this.#run = func(run, "a decoder's run");
   }
 
   static {
@@ -276,6 +338,7 @@ export class Chain<T> extends Decoder<T> {
   }
 
   decodeAt(input: unknown, path: Path): Result<T> {
+    pathArgument(path);
     return this.#run(input, path);
   }
 
@@ -305,6 +368,7 @@ export class Chain<T> extends Decoder<T> {
    * decoder's path, each with `message` as its sentence where one is given.
    */
   protected convert<U>(f: (value: T) => Result<U>, given?: string): Run<U> {
+    func(f, "a check's test");
     const message = givenMessage(given);
     const reads = readerOf(this);
     return (input, path) => {
@@ -323,7 +387,7 @@ export class Chain<T> extends Decoder<T> {
 }
 
 /** A decoder that reads as `run` does and gives values of `inner`'s kind, which it holds as metadata as `inner` does. */
-class Around<T> extends Decoder<T> {
+export class Around<T> extends Decoder<T> {
   readonly #run: Run<T>;
   readonly #inner: Decoder<NonNullable<T>>;
 
@@ -338,6 +402,7 @@ class Around<T> extends Decoder<T> {
   }
 
   decodeAt(input: unknown, path: Path): Result<T> {
+    pathArgument(path);
     return this.#run(input, path);
   }
 
@@ -359,10 +424,36 @@ class Around<T> extends Decoder<T> {
  * @throws {TypeError} where `make` is no function
  */
 export function lazy<T>(make: () => Decoder<T>): Decoder<T> {
-  if (typeof make !== "function") {
-    throw new TypeError(`a lazy decoder is made with a function, not ${inWords(make)}`);
+  return new Lazy(func(make, "lazy's argument"));
+}
+
+/**
+ * The input, the path and the depth of the lazy decoder innermost in the decoding under way, if one
+ * is reading. They are held here and not handed from call to call, since a decoder of the program's
+ * may read a part with `decode`, which starts a path of its own at the root, and the depth a lazy
+ * decoder is bounded by is how deep the part is in what is being decoded, counted through every
+ * such call.
+ */
+let lazyInput: unknown;
+let lazyPath: Path | undefined;
+let lazyDepth = 0;
+
+/**
+ * How deep `input` at `path` is in what is being decoded. Below the path of the innermost lazy
+ * decoder, it is as many levels deeper as it is below that path; at that very path, as deep where
+ * it is the same input, as the decoders of a level read it, and a level deeper where it is another,
+ * as a decode begun within reads a part from the root. At a path not below it, a decode was begun
+ * within: a level deeper, and as deep again as `path`.
+ */
+function depthWithin(outerInput: unknown, outerPath: Path | undefined, outerDepth: number, input: unknown, path: Path): number {
+  if (outerPath === undefined) {
+    return depthOf(path);
   }
-  return new Lazy(make);
+  const steps = depthOf(path) - depthOf(outerPath);
+  if (steps >= 0 && isBelow(path, outerPath, steps)) {
+    return steps > 0 || Object.is(input, outerInput) ? outerDepth + steps : outerDepth + 1;
+  }
+  return outerDepth + 1 + depthOf(path);
 }
 
 class Lazy<T> extends Decoder<T> {
@@ -379,12 +470,16 @@ class Lazy<T> extends Decoder<T> {
   }
 
   #target(): Decoder<T> {
-    this.#made ??= this.#make();
+    this.#made ??= decoderOf<T>(this.#make(), "what the function of a lazy decoder gives");
     return this.#made;
   }
 
   decodeAt(input: unknown, path: Path): Result<T> {
-    const depth = depthOf(path);
+    pathArgument(path);
+    const outerInput = lazyInput;
+    const outerPath = lazyPath;
+    const outerDepth = lazyDepth;
+    const depth = depthWithin(outerInput, outerPath, outerDepth, input, path);
     if (depth > DEPTH) {
       return failed(new Issue("invalid_format", { messageKey: INVALID_FORMAT_DEPTH, meta: { max: DEPTH }, path }));
     }
@@ -397,9 +492,15 @@ class Lazy<T> extends Decoder<T> {
     this.#inputs.push(input);
     this.#depths.push(depth);
     this.#reads ??= readerOf(this.#target());
+    lazyInput = input;
+    lazyPath = path;
+    lazyDepth = depth;
     try {
       return this.#reads(input, path);
     } finally {
+      lazyInput = outerInput;
+      lazyPath = outerPath;
+      lazyDepth = outerDepth;
       this.#inputs.pop();
       this.#depths.pop();
     }
@@ -452,6 +553,7 @@ export function recover<T>(inner: Decoder<T>, fallback: T): Decoder<T> {
 
 /** `inner`, giving what `f` makes of the issues instead of any failure. */
 export function recoverWith<T>(inner: Decoder<T>, f: (issues: Issues) => T): Decoder<T> {
+  func(f, "recoverWith's argument");
   const reads = readerOf(inner);
   return new Around(inner as Decoder<NonNullable<T>>, (input, path) => {
     const read = reads(input, path);
