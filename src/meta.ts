@@ -11,7 +11,8 @@ import { type Issues, issuesOf } from "./issue.ts";
 import { type MetaKind, eachMember, eachSetMember, holdsOthers, lexemeText, metaKindOf, setMembers } from "./metadata.ts";
 import { ValueSet } from "./set.ts";
 import type { Temporal } from "./temporal.ts";
-import { carriesLibraryTag, isExactly, isMade } from "./copy.ts";
+import { carriesLibraryTag, isExactly, madeBy } from "./copy.ts";
+import { components } from "./graph.ts";
 
 /** How deep a value can nest and still be a value of the model, as metadata.ts reads one. */
 const DEPTH = 1000;
@@ -57,11 +58,12 @@ export type Comparand = { readonly [COMPARAND]: true };
 
 /**
  * `value` as {@link same} compares it, fixed now: {@link same} gives for it and any other value what
- * it gives for `value` and that value as `value` is now, however `value` changes afterwards. Each
- * list, set, map and record of the model in it is copied; each value outside the model is held as it
- * is, as a value the program says what it is the same as, and whose `equals` keeps the contract
- * {@link same} relies on; and a list, set, map or record outside the model, compared as itself
- * alone, is held as it is too, which changing it does not change.
+ * it gives for `value` and that value as `value` is now, however `value` changes afterwards. What
+ * is fixed is both what it holds and how each part of it is compared. Each list, set, map and record
+ * of the model in it is copied, once however many times it is held. Each value outside the model is
+ * kept with the way it is compared, decided now: as itself alone, or by the `equals` it has now, a
+ * value whose `equals` keeps the contract {@link same} relies on. So a list outside the model for
+ * holding itself is compared as itself alone even after it no longer does.
  */
 export function comparand(value: unknown): Comparand {
   return new Comparison().comparand(value) as Comparand;
@@ -70,8 +72,9 @@ export function comparand(value: unknown): Comparand {
 /**
  * One run of comparisons, which remembers what it found of each value it read: whether it is in
  * the model, and which pairs are the same. Whether a value is in the model is decided before any
- * part of it is compared, so a comparison of two values of the model walks two finite trees, and
- * one of a value outside it compares nothing inside it.
+ * part of it is compared, from the whole of what it holds read once (graph.ts), so a comparison of
+ * two values of the model walks two finite trees, one of a value outside it compares nothing inside
+ * it, and what is decided of a value depends on the value alone, not on what was compared before.
  *
  * What it remembers holds while the values do not change. Nothing of the library's changes them,
  * and an `equals` it asks keeps the contract {@link same} relies on, so they do not during one run.
@@ -81,15 +84,23 @@ export class Comparison {
   readonly #heights = new Map<object, number>();
   /** The pairs of values of the model found to be the same. */
   readonly #sameAs = new Map<object, Set<object>>();
+  /** What {@link comparand} made of each value. */
+  readonly #comparands = new Map<object, unknown>();
 
   same(a: unknown, b: unknown): boolean {
     if (Object.is(a, b)) {
       return true;
     }
+    const kept = Kept.of(a) ?? Kept.of(b);
+    if (kept !== undefined) {
+      const given = kept === a ? b : a;
+      const other = Kept.of(given)?.value ?? given;
+      return Object.is(kept.value, other) || (this.#kind(other) === undefined && sameOutside(kept.value, kept.rule, other));
+    }
     const kind = this.#kind(a);
     const other = this.#kind(b);
     if (kind === undefined || other === undefined) {
-      return kind === undefined && other === undefined && outsideSame(a, b);
+      return kind === undefined && other === undefined && sameOutside(a, ruleOf(a), b);
     }
     if (kind !== other && !(isMembers(kind) && isMembers(other))) {
       return false;
@@ -117,26 +128,35 @@ export class Comparison {
 
   /** `value` as {@link comparand} fixes it, read through what this run found of it. */
   comparand(value: unknown): unknown {
-    const kind = this.#kind(value);
-    if (kind === undefined || !holdsOthers(kind)) {
+    if (typeof value !== "object" || value === null) {
+      // A primitive is compared by what it is, which nothing changes; a function as itself.
       return value;
     }
-    const held = value as object;
-    switch (kind) {
-      case "list": {
-        const list = held as readonly unknown[];
-        return Object.freeze(Array.from({ length: list.length }, (_, i) => this.comparand(elementAt(list, i))));
-      }
-      case "set":
-        return ValueSet.of(setMembers(held).map((member) => this.comparand(member)));
-      default: {
-        const out: Record<string, unknown> = {};
-        for (const [name, each] of eachMember(held, kind)) {
-          Object.defineProperty(out, name as string, { value: this.comparand(each), enumerable: true });
-        }
-        return Object.freeze(out);
-      }
+    const known = this.#comparands.get(value);
+    if (known !== undefined) {
+      return known;
     }
+    const kind = this.#kind(value);
+    let made: unknown;
+    if (kind === undefined) {
+      made = new Kept(value, ruleOf(value));
+    } else if (!holdsOthers(kind)) {
+      // A value of this library's classes is frozen when made.
+      made = value;
+    } else if (kind === "list") {
+      const list = value as readonly unknown[];
+      made = Object.freeze(Array.from({ length: list.length }, (_, i) => this.comparand(elementAt(list, i))));
+    } else if (kind === "set") {
+      made = ValueSet.of(setMembers(value).map((member) => this.comparand(member)));
+    } else {
+      const out: Record<string, unknown> = {};
+      for (const [name, each] of eachMember(value, kind)) {
+        Object.defineProperty(out, name as string, { value: this.comparand(each), enumerable: true });
+      }
+      made = Object.freeze(out);
+    }
+    this.#comparands.set(value, made);
+    return made;
   }
 
   #sameHolders(a: object, b: object, kind: MetaKind, other: MetaKind): boolean {
@@ -199,59 +219,58 @@ export class Comparison {
     if (kind === undefined || !holdsOthers(kind)) {
       return kind;
     }
-    const height = this.#height(value as object, kind, new Set());
-    if (height === TOO_DEEP) {
-      this.#heights.set(value as object, OUTSIDE);
+    if (!this.#heights.has(value as object)) {
+      this.#measure(value as object);
     }
-    return height === OUTSIDE || height === LEAF || height === TOO_DEEP ? undefined : kind;
+    const height = this.#heights.get(value as object) as number;
+    return height === OUTSIDE || height === LEAF ? undefined : kind;
   }
 
   /**
-   * How deep `value` nests, a value that holds no list, set, map or record being 0; `OUTSIDE`
-   * where it is outside the model, and where any value it holds is, since a value that holds one
-   * that nests without end nests without end itself; and `TOO_DEEP` where the walk went past the
-   * bound of depth, which only the value it began at is remembered as.
+   * Records the height of each list, set, map and record `root` reaches and this run has not read:
+   * how deep it nests, one that holds none being 1; `LEAF` where how it holds its values puts it
+   * outside the model; and `OUTSIDE` where it holds itself, nests deeper than the bound, or holds a
+   * value that does, since what holds a value that nests without end nests without end itself.
+   * Each is told from the innermost out, by what it holds alone.
    */
-  #height(value: object, kind: "list" | "set" | "map" | "record", path: Set<object>): number {
-    const known = this.#heights.get(value);
-    if (known !== undefined) {
-      return known;
-    }
-    if (path.has(value)) {
-      // Every value on the way here holds this one, which holds itself, so each nests without end.
-      return OUTSIDE;
-    }
-    if (path.size >= DEPTH) {
-      // The value the walk began at nests deeper than the bound. Those on the way may not, read
-      // from where they are, so none is remembered but that one.
-      return TOO_DEEP;
-    }
-    const parts = partsOf(value, kind);
-    if (parts === undefined) {
-      this.#heights.set(value, LEAF);
-      return LEAF;
-    }
-    path.add(value);
-    let height = 0;
-    for (const each of parts) {
-      const inner = metaKindOf(each);
-      if (inner !== undefined && holdsOthers(inner)) {
-        const below = this.#height(each as object, inner, path);
-        if (below === TOO_DEEP) {
-          return TOO_DEEP;
-        }
-        if (below === OUTSIDE) {
-          height = OUTSIDE;
-          break;
-        }
-        height = Math.max(height, below);
+  #measure(root: object): void {
+    const holders = new Map<object, readonly object[] | undefined>();
+    const reach = (value: object): readonly object[] => {
+      const held = partsOf(value, metaKindOf(value) as Holder)?.filter(isHolder);
+      holders.set(value, held);
+      return held?.filter((each) => !this.#heights.has(each)) ?? [];
+    };
+    for (const { members, cyclic } of components(root, reach)) {
+      for (const value of members) {
+        this.#heights.set(value, cyclic ? OUTSIDE : this.#heightOver(holders.get(value)));
       }
     }
-    path.delete(value);
-    const found = height >= DEPTH ? OUTSIDE : height + 1;
-    this.#heights.set(value, found);
-    return found;
   }
+
+  /** The height of what holds `held`, each of them measured, or `LEAF` where it holds none of the model. */
+  #heightOver(held: readonly object[] | undefined): number {
+    if (held === undefined) {
+      return LEAF;
+    }
+    let height = 0;
+    for (const each of held) {
+      const below = this.#heights.get(each) as number;
+      if (below === OUTSIDE) {
+        return OUTSIDE;
+      }
+      height = Math.max(height, below);
+    }
+    return height >= DEPTH ? OUTSIDE : height + 1;
+  }
+}
+
+/** A kind of value that holds others. */
+type Holder = "list" | "set" | "map" | "record";
+
+/** Whether `value` is a list, set, map or record. */
+function isHolder(value: unknown): value is object {
+  const kind = metaKindOf(value);
+  return kind !== undefined && holdsOthers(kind);
 }
 
 /**
@@ -259,7 +278,7 @@ export class Comparison {
  * list with a hole or a getter, a record with a getter, a `Map` with a key that is not a string.
  * That is told from the value alone, before any value it holds is read.
  */
-function partsOf(value: object, kind: "list" | "set" | "map" | "record"): unknown[] | undefined {
+function partsOf(value: object, kind: Holder): unknown[] | undefined {
   const parts: unknown[] = [];
   switch (kind) {
     case "list": {
@@ -298,33 +317,77 @@ const OUTSIDE = Number.POSITIVE_INFINITY;
  */
 const LEAF = -1;
 
-/** The height a walk that went past the bound of depth gives back to where it began. */
-const TOO_DEEP = -2;
-
 function isMembers(kind: MetaKind): boolean {
   return kind === "map" || kind === "record";
 }
 
 /**
- * Whether two values outside the model are the same: as the `equals` of the first says, where it
- * is an instance of a class that has one, and otherwise only where they are one value. A plain
- * object, an array, a `Set` and a `Map` have no `equals` of their own to ask, even where a member
- * is named so.
- *
- * A value of this library's classes outside the model, such as a `Path`, is compared by its class's
- * `equals` only with one of the same class, and only where this copy's constructors made both: its
- * methods rely on what the constructor made, which an object made by `Object.create` or by another
- * copy does not hold. Any other such object is the same as itself alone.
+ * How a value outside the model is compared, told from that value alone: by `equals`, the method it
+ * has when this is told, or as itself alone where `equals` is undefined. `owner` is the class of
+ * this library's whose constructor made it, where one did.
  */
-function outsideSame(a: unknown, b: unknown): boolean {
-  if (typeof a !== "object" || a === null || metaKindOf(a) !== undefined) {
+interface Rule {
+  readonly equals: Function | undefined;
+  readonly owner: Function | undefined;
+}
+
+const ITSELF: Rule = { equals: undefined, owner: undefined };
+
+/**
+ * How `value`, a value outside the model, is compared: by the `equals` of the class it is an
+ * instance of, where it has one, and as itself alone otherwise. A plain object, an array, a `Set`
+ * and a `Map` have no `equals` of their own to ask, even where a member is named so: one outside
+ * the model is the same as itself alone. So is a value carrying the name of one of this library's
+ * classes that no constructor of this copy made: its methods rely on what the constructor made.
+ */
+function ruleOf(value: unknown): Rule {
+  if (typeof value !== "object" || value === null || metaKindOf(value) !== undefined) {
+    return ITSELF;
+  }
+  const owner = madeBy(value);
+  if (owner === undefined && carriesLibraryTag(value)) {
+    return ITSELF;
+  }
+  const equals = (value as { equals?: unknown }).equals;
+  return typeof equals === "function" ? { equals, owner } : ITSELF;
+}
+
+/**
+ * Whether `a`, a value outside the model compared by `rule`, is the same as `b`, another: where
+ * `rule` has an `equals`, as it says, and otherwise only where they are one value. A value of this
+ * library's classes, such as a `Path`, is compared by its class's `equals` only with one that the
+ * same constructor made, of the same class.
+ */
+function sameOutside(a: unknown, rule: Rule, b: unknown): boolean {
+  if (Object.is(a, b) || rule.equals === undefined) {
     return Object.is(a, b);
   }
-  if (carriesLibraryTag(a) && !(isMade(a) && isMade(b) && Object.getPrototypeOf(a) === Object.getPrototypeOf(b))) {
-    return Object.is(a, b);
+  if (rule.owner !== undefined && !(madeBy(b) === rule.owner && Object.getPrototypeOf(b) === Object.getPrototypeOf(a))) {
+    return false;
   }
-  const equals = (a as { equals?: unknown }).equals;
-  return typeof equals === "function" ? (equals as (other: unknown) => unknown).call(a, b) === true : Object.is(a, b);
+  return rule.equals.call(a, b) === true;
+}
+
+/**
+ * A value outside the model, as a comparand holds it: with how it is compared, told when the
+ * comparand was made, so that a change to it, or to what it holds, does not change how it is
+ * compared. It is no list, set, map or record, so what holds it nests no deeper for it.
+ */
+class Kept {
+  readonly #kept = true;
+  readonly value: object;
+  readonly rule: Rule;
+
+  constructor(value: object, rule: Rule) {
+    this.value = value;
+    this.rule = rule;
+    Object.freeze(this);
+  }
+
+  /** `value`, where it is one this module made, and `undefined` otherwise. */
+  static of(value: unknown): Kept | undefined {
+    return typeof value === "object" && value !== null && #kept in value ? (value as Kept) : undefined;
+  }
 }
 
 /**

@@ -186,7 +186,13 @@ export function isPlainObject(value: unknown): value is object {
  * `toString`.
  */
 export function inWords(value: unknown): string {
-  return (typeof value === "object" && value !== null) || typeof value === "function" ? `a ${nameOf(value)}` : String(value);
+  return (typeof value === "object" && value !== null) || typeof value === "function" ? aNameOf(value) : String(value);
+}
+
+/** {@link nameOf} `value`, after the article it takes: `an Object`, `a Point`, `a string`. */
+export function aNameOf(value: unknown): string {
+  const name = nameOf(value);
+  return `${/^[AEIOUaeiou]/.test(name) ? "an" : "a"} ${name}`;
 }
 
 /**

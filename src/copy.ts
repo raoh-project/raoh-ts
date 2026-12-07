@@ -30,19 +30,36 @@ import { toStringTagOf } from "./data.ts";
 
 const PREFIX = "@raoh/core ";
 
-/** Every value one of this copy's constructors made. */
-const made = new WeakSet<object>();
+/**
+ * Every value one of this copy's constructors made, with the class whose constructor that was. The
+ * prototype of a value says nothing of that: `Reflect.construct(Decimal, args, Issues)` runs the
+ * constructor of a decimal and gives what it made the prototype of `Issues`.
+ */
+const made = new WeakMap<object, Function>();
 
 /**
- * Records `value` as made by its class's constructor, and freezes it. Each constructor calls this
- * last, once every field is set and every invariant of its class holds: a record here says that
- * they hold, not merely that the constructor ran. So a constructor that takes what only this
- * library may hand it, such as the parts of a value already checked, is private to the library
- * in JavaScript too, by a token no one else holds (see `token`).
+ * Records `value` as made by the constructor of `owner`, its own class named in it and not taken
+ * from `new.target`, which the caller chooses; and freezes it. Each constructor calls this last,
+ * once every field is set and every invariant of its class holds: a record here says that they
+ * hold, not merely that a constructor ran. So a constructor that takes what only this library may
+ * hand it, such as the parts of a value already checked, is private to the library in JavaScript
+ * too, by a token no one else holds (see `token`).
  */
-export function madeHere<T extends object>(value: T): T {
-  made.add(value);
+export function madeHere<T extends object>(value: T, owner: Function): T {
+  made.set(value, owner);
   return Object.freeze(value);
+}
+
+/**
+ * The class of this copy's whose constructor made `value`, where `value` is an instance of it, of a
+ * class extending it included; `undefined` where none did. It never throws.
+ */
+export function madeBy(value: unknown): Function | undefined {
+  if (typeof value !== "object" || value === null) {
+    return undefined;
+  }
+  const owner = made.get(value);
+  return owner !== undefined && value instanceof owner ? owner : undefined;
 }
 
 /**
@@ -62,7 +79,7 @@ export function privately(given: unknown, name: string, instead: string): void {
 /**
  * Whether `value` presents itself as a value of one of this library's classes, of this copy or
  * another, made by a constructor or not: what carries the tag of one. Of these, only a value this
- * copy made ({@link isMade}) holds what the class's methods rely on. It never throws.
+ * copy made ({@link madeBy}) holds what the class's methods rely on. It never throws.
  */
 export function carriesLibraryTag(value: unknown): boolean {
   if (typeof value !== "object" || value === null) {
@@ -71,12 +88,6 @@ export function carriesLibraryTag(value: unknown): boolean {
   const tag = toStringTagOf(value);
   return typeof tag === "string" && tag.startsWith(PREFIX);
 }
-
-/** Whether one of this copy's constructors made `value`. It never throws. */
-export function isMade(value: unknown): boolean {
-  return typeof value === "object" && value !== null && made.has(value);
-}
-
 /** The `Symbol.toStringTag` of this library's class `name`, the same in every copy of it. */
 export function tagOf(name: string): string {
   return PREFIX + name;
@@ -99,7 +110,7 @@ export function ofThisCopy<T extends object>(value: unknown, type: Function & { 
   if (typeof value !== "object" || value === null) {
     return false;
   }
-  if (made.has(value) && value instanceof type) {
+  if (madeBy(value) === type) {
     return true;
   }
   if (toStringTagOf(value) === PREFIX + name) {
@@ -120,7 +131,7 @@ export function ofThisCopy<T extends object>(value: unknown, type: Function & { 
  * another copy included, is not.
  */
 export function isExactly<T extends object>(value: unknown, type: Function & { readonly prototype: T }): value is T {
-  return typeof value === "object" && value !== null && made.has(value) && Object.getPrototypeOf(value) === type.prototype;
+  return madeBy(value) === type && Object.getPrototypeOf(value) === type.prototype;
 }
 
 /**
@@ -128,7 +139,7 @@ export function isExactly<T extends object>(value: unknown, type: Function & { r
  * constructor of this copy made it, and `undefined` otherwise. It never throws.
  */
 export function unmadeWords(value: unknown): string | undefined {
-  if (typeof value !== "object" || value === null || made.has(value)) {
+  if (typeof value !== "object" || value === null || madeBy(value) !== undefined) {
     return undefined;
   }
   const tag = toStringTagOf(value);
@@ -143,7 +154,7 @@ export function unmadeWords(value: unknown): string | undefined {
  * extends it calls it. It never throws.
  */
 export function isMadeAs<T extends object>(value: unknown, type: Function & { readonly prototype: T }): value is T {
-  return typeof value === "object" && value !== null && made.has(value) && value instanceof type;
+  return madeBy(value) === type;
 }
 
 /**

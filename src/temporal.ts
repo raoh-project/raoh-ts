@@ -22,6 +22,7 @@ import {
   readOffsetDateTime,
   readTime,
 } from "@raoh/notation-199x";
+import { string } from "./arguments.ts";
 import { isExactly, madeHere, ofThisCopy, tagged } from "./copy.ts";
 import { inWords } from "./data.ts";
 
@@ -71,12 +72,12 @@ export class LocalDate {
     this.year = year;
     this.month = month;
     this.day = day;
-    madeHere(this);
+    madeHere(this, LocalDate);
   }
 
   /** The date `text` names, as `string().date()` reads it, or `undefined` where it names none. */
   static parse(text: string): LocalDate | undefined {
-    const read = readDate(text);
+    const read = readDate(string(text, "a date's text"));
     return "value" in read ? dateOf(read.value) : undefined;
   }
 
@@ -128,12 +129,12 @@ export class LocalTime {
     this.minute = minute;
     this.second = second;
     this.nanosecond = nanosecond;
-    madeHere(this);
+    madeHere(this, LocalTime);
   }
 
   /** The time `text` names, as `string().time()` reads it, or `undefined` where it names none. */
   static parse(text: string): LocalTime | undefined {
-    const read = readTime(text);
+    const read = readTime(string(text, "a time's text"));
     return "value" in read ? timeOf(read.value) : undefined;
   }
 
@@ -177,12 +178,12 @@ export class LocalDateTime {
     made(given, "LocalDateTime");
     this.date = date;
     this.time = time;
-    madeHere(this);
+    madeHere(this, LocalDateTime);
   }
 
   /** The date-time `text` names, as `string().dateTime()` reads it, or `undefined` where it names none. */
   static parse(text: string): LocalDateTime | undefined {
-    const read = readDateTime(text);
+    const read = readDateTime(string(text, "a date-time's text"));
     return "value" in read ? dateTimeOf(read.value) : undefined;
   }
 
@@ -229,12 +230,12 @@ export class OffsetDateTime {
     made(given, "OffsetDateTime");
     this.dateTime = dateTime;
     this.offsetSeconds = offsetSeconds;
-    madeHere(this);
+    madeHere(this, OffsetDateTime);
   }
 
   /** The offset date-time `text` names, as `string().offsetDateTime()` reads it, or `undefined` where it names none. */
   static parse(text: string): OffsetDateTime | undefined {
-    const read = readOffsetDateTime(text);
+    const read = readOffsetDateTime(string(text, "an offset date-time's text"));
     return "value" in read ? makeOffsetDateTime(dateTimeOf(read.value.dateTime), read.value.offsetSeconds) : undefined;
   }
 
@@ -297,12 +298,12 @@ export class Instant {
     made(given, "Instant");
     this.epochSecond = epochSecond;
     this.nanosecond = nanosecond;
-    madeHere(this);
+    madeHere(this, Instant);
   }
 
   /** The instant `text` names, as `string().iso8601()` reads it, or `undefined` where it names none. */
   static parse(text: string): Instant | undefined {
-    const read = readInstant(text);
+    const read = readInstant(string(text, "an instant's text"));
     return "value" in read ? makeInstant(read.value.epochSecond, read.value.nanosecond) : undefined;
   }
 

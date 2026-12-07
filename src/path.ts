@@ -1,7 +1,7 @@
 // Where in the input an issue is.
 
 import { madeHere, ofThisCopy, privately, tagged, token } from "./copy.ts";
-import { text } from "./arguments.ts";
+import { string, text } from "./arguments.ts";
 import { inWords } from "./data.ts";
 
 /**
@@ -31,7 +31,7 @@ export class Path {
     privately(given, "Path", "Path.of, Path.parse or child");
     this.#parent = parent;
     this.#segment = segment;
-    madeHere(this);
+    madeHere(this, Path);
   }
 
   static {
@@ -53,7 +53,7 @@ export class Path {
    * @throws {SyntaxError} when the text is not a JSON Pointer
    */
   static parse(pointer: string): Path {
-    if (pointer === "") {
+    if (string(pointer, "a JSON Pointer") === "") {
       return Path.ROOT;
     }
     if (!pointer.startsWith("/")) {

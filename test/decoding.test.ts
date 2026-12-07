@@ -663,7 +663,8 @@ test("refuses, where it is given, a string no issue can hold", () => {
 test("refuses, when it is made, a value its type does not hold", () => {
   assert.throws(() => new Float(1, 16 as never), RangeError);
   assert.throws(() => new Decimal(1 as never, 0), TypeError);
-  assert.throws(() => new JsonNumber(1 as never), SyntaxError);
+  assert.throws(() => new JsonNumber(1 as never), TypeError);
+  assert.throws(() => new JsonNumber("1."), SyntaxError);
   assert.throws(() => new Issue(1 as never), TypeError);
   assert.throws(() => new Issues([{ code: "required" } as never]), TypeError);
 });

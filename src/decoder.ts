@@ -1,6 +1,6 @@
 // A value that describes how to read an input, and the ways decoders compose.
 
-import { message as givenMessage } from "./arguments.ts";
+import { message as givenMessage, string } from "./arguments.ts";
 import { parse } from "./input.ts";
 import { Issue, Issues, type Result, failed, ok } from "./issue.ts";
 import { INVALID_FORMAT_JSON } from "./messages.ts";
@@ -41,6 +41,7 @@ export abstract class Decoder<T> {
    * `invalid_format` under the message key `invalid_format.json`, at the root.
    */
   decodeJson(text: string): Result<T> {
+    string(text, "a JSON text");
     let input: unknown;
     try {
       input = parse(text);

@@ -139,14 +139,18 @@ Whatever an issue holds, its JSON can be written. The specification sets no boun
 library sets one of its own: the metadata of an issue, as its JSON writes it, nests at most 1000
 levels and writes at most 1,000,000 values. That is counted over the whole value, the metadata of
 other issues it is made of included, and a value held in many places is counted at each, since the
-JSON writes it at each. A metadata value past either is refused when the issue is made.
+JSON writes it at each. A float JSON cannot carry as a number, such as NaN, is counted as the
+object its JSON writes, `{"float": "NaN"}`. A metadata value past either is refused when the issue
+is made.
 
 What a decoder decoded and puts in an issue, as `unique()` puts the duplicates and `oneOf` the
 candidates' issues, is held as it is where it is such a value, and named where it is not, since a
 function given to the decoder may have made it anything: a value outside the model by its class
 (`Date`, `Point`); a list, set, map or record that holds itself, or is part of one that does, by
-its class, from wherever it is reached; and a part that would take the JSON past 1,000,000 values,
-by its class. A value whose JSON would nest past 1000 levels is held from the top to half of them,
+its class, from wherever it is reached; and a list, set, map or record whose JSON would write more
+than 1,000,000 values, by its class, whatever order its parts are in. An issue's metadata is a
+record still: where the record a decoder makes would go past the bound, each of its members that
+holds values is named. A value whose JSON would nest past 1000 levels is held from the top to half of them,
 and what nests below is named: so the candidates of a `one_of_failed` keep the issues found first,
 and an issue made of such a value, as the next `one_of_failed` up is, nests past the bound again
 only after as many levels more. The same value is described the same way in whatever order its
@@ -155,9 +159,11 @@ alike are still two. A decoder's issue is made whatever the input.
 
 What a decoder is configured with is read once, where the decoder is made. A value it compares
 with, as `contains` and `containsAll` do, is fixed twice over there: once as `same` compares it,
-each list, set, map and record of the model in it copied and each value of the program's kept as
-the program's, and once as the decoder's `metaValue` says it in an issue, which is handed the value
-itself. Allowed values, bounds and variants are refused there where an issue would refuse them.
+and once as the decoder's `metaValue` says it in an issue, which is handed the value itself. The
+first fixes both what the value holds and how each part is compared: each list, set, map and record
+of the model in it is copied, once however many times it is held, and each value outside the model
+is kept with the way it is compared, by its `equals` or as itself alone. So a list compared as
+itself alone for holding itself is compared so even after it no longer holds itself. Allowed values, bounds and variants are refused there where an issue would refuse them.
 
 An issue holds only text, as JSON and every Raoh read it, and a JavaScript string can hold an
 unpaired surrogate. So whatever a caller configures that an issue may come to say — a field name,
@@ -171,10 +177,13 @@ an object by its own properties that hold values, an array by its indexes, a `Ma
 what `Map` and `Set` hold, and this library's values through its own classes. A `Map` and a `Set`
 are told by what JavaScript holds them with, not by their prototype, so an object made with
 `Object.create(Map.prototype)` is no map. A value of this library's classes is one only where its
-own constructor made it, and a constructor that takes what only the library may hand it refuses
+own constructor made it: each constructor records its own class, so `Reflect.construct(Decimal,
+args, Issues)` makes neither a decimal nor issues. A constructor that takes what only the library may hand it refuses
 any other caller, `Reflect.construct` included: `Path`, `ValueSet` and `Messages` are made through
 their static methods, the temporal values by parsing. A member that is a getter is refused where a
-decoder reads it, and a `toString`, `toJSON` or iterator the program defines is never called. A
+decoder reads it, and a `toString`, `toJSON` or iterator the program defines is never called. What
+reads a string, such as `Path.parse`, `Decimal.parse`, `decodeJson` and the `JsonNumber`
+constructor, refuses anything else with a `TypeError` before it asks it for anything. A
 `Proxy` is what JavaScript leaves no way around: it is read through its traps.
 
 Comparing is another question: what the program's values mean is the program's to say. `same`,
@@ -182,7 +191,8 @@ and so `unique`, `contains`, `containsAll` and `ValueSet`, compares two values o
 model does, a set by its members each counted once and a map by its members in any order, and a
 value outside it by the `equals` its class has, or as itself alone where it has none. A list,
 set, map or record that holds itself or nests deeper than 1000 is outside the model, so a
-comparison always ends. A value that carries the name of one of this library's classes and that
+comparison always ends. Whether a value is in the model is told from the whole of what it holds,
+read once, so it does not depend on what was compared before it. A value that carries the name of one of this library's classes and that
 no constructor of this copy made, one of another copy included, is the same as itself alone: the
 library runs its own methods only on what it made.
 

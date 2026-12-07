@@ -14,11 +14,23 @@ import { inWords } from "./data.ts";
  * @throws {TypeError} where it is not a string, or holds an unpaired surrogate
  */
 export function text(value: unknown, what: string): string {
+  const given = string(value, what);
+  if (!given.isWellFormed()) {
+    throw new TypeError(`${what} holds an unpaired surrogate, which is no text`);
+  }
+  return given;
+}
+
+/**
+ * `value`, a string: where a string is what an operation reads, a value of any other type is refused
+ * before the operation asks anything of it, as asking an object for a method or its text runs code
+ * of the program's.
+ *
+ * @throws {TypeError} where it is not a string
+ */
+export function string(value: unknown, what: string): string {
   if (typeof value !== "string") {
     throw new TypeError(`${what} is a string, not ${inWords(value)}`);
-  }
-  if (!value.isWellFormed()) {
-    throw new TypeError(`${what} holds an unpaired surrogate, which is no text`);
   }
   return value;
 }

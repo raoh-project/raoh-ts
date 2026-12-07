@@ -2,7 +2,7 @@
 
 import { JsonNumber } from "./input.ts";
 import { madeHere, tagged } from "./copy.ts";
-import { nameOf } from "./data.ts";
+import { aNameOf } from "./data.ts";
 
 /** The width of a float: binary32 or binary64. */
 export type Width = 32 | 64;
@@ -31,15 +31,15 @@ export class Float {
 
   constructor(value: number, width: Width) {
     if (typeof value !== "number") {
-      throw new TypeError(`a float's value is a number, not a ${nameOf(value)}`);
+      throw new TypeError(`a float's value is a number, not ${aNameOf(value)}`);
     }
     if (width !== 32 && width !== 64) {
-      throw new RangeError(`a float is 32 or 64 bits wide, not ${typeof width === "number" ? width : `a ${nameOf(width)}`}`);
+      throw new RangeError(`a float is 32 or 64 bits wide, not ${typeof width === "number" ? width : aNameOf(width)}`);
     }
     this.value = width === 32 ? Math.fround(value) : value;
     this.width = width;
     // A value, so that no one holding it can make it another: readonly holds only in TypeScript.
-    madeHere(this);
+    madeHere(this, Float);
   }
 
   static {
@@ -67,11 +67,17 @@ export class Float {
  * `{"float": "-Infinity"}`, where JSON cannot carry it.
  */
 export function floatJson(value: number, width: Width): JsonNumber | { float: string } {
-  if (Number.isNaN(value)) return { float: "NaN" };
-  if (value === Infinity) return { float: "+Infinity" };
-  if (value === -Infinity) return { float: "-Infinity" };
-  if (Object.is(value, -0)) return { float: "-0" };
-  return new JsonNumber(value === 0 ? "0" : floatMessageForm(value, width));
+  const tag = floatTag(value);
+  return tag !== undefined ? { float: tag } : new JsonNumber(value === 0 ? "0" : floatMessageForm(value, width));
+}
+
+/** The tag {@link floatJson} writes a float as, where JSON cannot carry it as a number. */
+export function floatTag(value: number): string | undefined {
+  if (Number.isNaN(value)) return "NaN";
+  if (value === Infinity) return "+Infinity";
+  if (value === -Infinity) return "-Infinity";
+  if (Object.is(value, -0)) return "-0";
+  return undefined;
 }
 
 /**

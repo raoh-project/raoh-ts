@@ -1,5 +1,6 @@
 // A decimal number that keeps the scale it was written with.
 
+import { string } from "./arguments.ts";
 import { madeHere, tagged } from "./copy.ts";
 import { inWords } from "./data.ts";
 
@@ -29,7 +30,7 @@ export class Decimal {
     this.coefficient = coefficient;
     this.scale = scale;
     // A value, so that no one holding it can make it another: readonly holds only in TypeScript.
-    madeHere(this);
+    madeHere(this, Decimal);
   }
 
   /**
@@ -38,7 +39,7 @@ export class Decimal {
    * where the text is not such a number, or its scale is not an int32.
    */
   static parse(text: string): Decimal | undefined {
-    const read = NUMBER.exec(text);
+    const read = NUMBER.exec(string(text, "a decimal's text"));
     if (read === null) {
       return undefined;
     }

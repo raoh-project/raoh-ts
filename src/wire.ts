@@ -9,7 +9,7 @@
 // way out.
 
 import type { Decimal } from "./decimal.ts";
-import { elementAt, nameOf, ownProperties } from "./data.ts";
+import { aNameOf, elementAt, ownProperties } from "./data.ts";
 import { type Float, floatJson } from "./float.ts";
 import { JsonNumber } from "./input.ts";
 import { type Issue, type Issues, issuesOf } from "./issue.ts";
@@ -68,7 +68,7 @@ export function nestedIssueWire(issue: Issue, resolver: MessageResolver = Messag
 export function wire(value: unknown, resolver: MessageResolver = Messages.english): Wire {
   const kind = metaKindOf(value);
   if (kind === undefined || (holdsOthers(kind) && !isHeld(value))) {
-    throw new TypeError(`a ${nameOf(value)} is not held by an issue, and is not written as one's metadata`);
+    throw new TypeError(`${aNameOf(value)} is not held by an issue, and is not written as one's metadata`);
   }
   switch (kind) {
     case "absent":

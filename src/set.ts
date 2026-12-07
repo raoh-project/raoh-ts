@@ -21,7 +21,7 @@ export class ValueSet<E> implements Iterable<E> {
     privately(given, "ValueSet", "ValueSet.of");
     this.#members = members;
     this.#keys = keys;
-    madeHere(this);
+    madeHere(this, ValueSet);
   }
 
   /** The set of the values given, each kept the first time it occurs. */

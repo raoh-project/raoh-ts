@@ -31,6 +31,7 @@
 import { isExactly, unmadeWords } from "./copy.ts";
 import {
   GETTER,
+  aNameOf,
   eachEntryOf,
   eachMemberOf,
   eachOwnProperty,
@@ -43,7 +44,8 @@ import {
   nameOf,
 } from "./data.ts";
 import { Decimal } from "./decimal.ts";
-import { Float } from "./float.ts";
+import { Float, floatTag } from "./float.ts";
+import { components } from "./graph.ts";
 import { JsonNumber, rawNumberOf } from "./input.ts";
 import { Issue, Issues, heldIssues, issuesOf } from "./issue.ts";
 import { ValueSet, valueSetMembers } from "./set.ts";
@@ -97,6 +99,16 @@ interface Facts {
 
 const SCALAR: Facts = { height: 0, size: 1, whole: true };
 const NAMED: Facts = { height: 0, size: 1, whole: false };
+/** A float JSON cannot carry as a number, written as an object of its tag (float.ts). */
+const TAGGED: Facts = { height: 1, size: 2, whole: true };
+
+/** What the JSON of `value`, a scalar of the model of `kind`, writes: one value, or a float's tag. */
+function scalarFacts(value: unknown, kind: MetaKind): Facts {
+  if (kind === "number" || kind === "float") {
+    return floatTag(kind === "number" ? (value as number) : (value as Float).value) === undefined ? SCALAR : TAGGED;
+  }
+  return SCALAR;
+}
 
 /** `a + b`, held at one past {@link SIZE}: whatever is past the bound is as far past it as needed. */
 function sum(a: number, b: number): number {
@@ -208,7 +220,7 @@ export function isHeld(value: unknown): boolean {
 export function admitted(meta: Readonly<Record<string, unknown>>): Readonly<Record<string, unknown>> {
   const kind = metaKindOf(meta);
   if (kind !== "record" && kind !== "map") {
-    throw new TypeError(`an issue's metadata is a record of named values, not a ${nameOf(meta)}`);
+    throw new TypeError(`an issue's metadata is a record of named values, not ${aNameOf(meta)}`);
   }
   return new Reading("admit").read(meta, "an issue's metadata") as Readonly<Record<string, unknown>>;
 }
@@ -219,7 +231,7 @@ export function admitted(meta: Readonly<Record<string, unknown>>): Readonly<Reco
  * whose JSON stays within the bounds.
  */
 export function describedMeta(meta: Readonly<Record<string, unknown>>): Readonly<Record<string, unknown>> {
-  return new Reading("describe").read(meta, "an issue's metadata") as Readonly<Record<string, unknown>>;
+  return new Reading("describe").readRecord(meta, "an issue's metadata");
 }
 
 /**
@@ -227,8 +239,8 @@ export function describedMeta(meta: Readonly<Record<string, unknown>>): Readonly
  * the model as it is, and each other part named in text. A part that is no value of the model is
  * named as JavaScript names it (`Date`, `function`, `Point`); a getter is named `getter`; a list,
  * set, map or record that holds itself, or that is part of one that holds it, by its name, wherever
- * it is reached; a part that would take what its holder writes past {@link SIZE} values, by its
- * name; a string with an unpaired surrogate, a record with a member name that has one, a list with
+ * it is reached; a list, set, map or record whose JSON would write more than {@link SIZE} values,
+ * by its name; a string with an unpaired surrogate, a record with a member name that has one, a list with
  * a hole, and a `Map` with a key that is no text, by what each is. A value whose JSON nests past
  * {@link HEIGHT} levels is held to half of them from the top, and what nests below named. A set any
  * part of which is named is held as a list, since two members named alike are two members still. It
@@ -258,7 +270,7 @@ export function admittedValue(value: unknown, what: string): unknown {
 export function admittedScalar<T>(value: T, what: string): T {
   const kind = metaKindOf(value);
   if (kind === undefined || holdsOthers(kind) || kind === "issues") {
-    throw new TypeError(`${what} is a ${nameOf(value)}, which is no number, string or temporal value`);
+    throw new TypeError(`${what} is ${aNameOf(value)}, which is no number, string or temporal value`);
   }
   new Reading("admit").read(value, what);
   return value;
@@ -269,7 +281,7 @@ export function admittedScalar<T>(value: T, what: string): T {
  * object of its path, code, message and metadata.
  */
 function issuesFacts(issues: Issues): Facts {
-  const known = held.get(issues);
+  const known = measuredIssues.get(issues);
   if (known !== undefined) {
     return known;
   }
@@ -282,17 +294,32 @@ function issuesFacts(issues: Issues): Facts {
     size = sum(size, 4 + meta.size);
   }
   const found: Facts = { height: height + 1, size, whole: true };
-  held.set(issues, found);
+  measuredIssues.set(issues, found);
   return found;
 }
 
+/**
+ * What the JSON of each `Issues` read writes. It is no record that an issue holds them: a list of
+ * issues each within the bounds can write more than the bounds, and whatever holds it is measured
+ * with it.
+ */
+const measuredIssues = new WeakMap<Issues, Facts>();
+
 /** What is known of `value`, a value as an issue holds it. */
 function factsOf(value: unknown): Facts {
-  return (typeof value === "object" && value !== null && held.get(value)) || SCALAR;
+  const kind = metaKindOf(value) as MetaKind;
+  if (kind === "issues") {
+    return issuesFacts(value as Issues);
+  }
+  return holdsOthers(kind) ? (held.get(value as object) as Facts) : scalarFacts(value, kind);
 }
 
-/** A list, set, map or record of `values`, as an issue holds one, and what is known of it. */
-function copyOf(kind: Holder, values: readonly [string | undefined, Read][]): Read {
+/**
+ * A list, set, map or record of `values`, as an issue holds one, and what is known of it; or
+ * `undefined` where its JSON would go past {@link HEIGHT} levels or {@link SIZE} values. This is
+ * the one place a value is recorded as held, and what is recorded is that it is within both.
+ */
+function copyOf(kind: Holder, values: readonly [string | undefined, Read][]): Read | undefined {
   let height = 0;
   let size = 1;
   let whole = true;
@@ -300,6 +327,9 @@ function copyOf(kind: Holder, values: readonly [string | undefined, Read][]): Re
     height = Math.max(height, read.facts.height);
     size = sum(size, read.facts.size);
     whole &&= read.facts.whole;
+  }
+  if (height + 1 > HEIGHT || size > SIZE) {
+    return undefined;
   }
   let copy: object;
   switch (kind) {
@@ -381,7 +411,12 @@ function cutAnew(value: object, levels: number): Read {
     kind === "record"
       ? [...eachOwnProperty(value)]
       : (kind === "set" ? valueSetMembers(value as ValueSet<unknown>) : (value as readonly unknown[])).map((each) => [undefined, each]);
-  return copyOf(kind as Holder, members.map(([name, each]) => [name, cut(each, levels - 1)]));
+  return copyOf(kind as Holder, members.map(([name, each]) => [name, cut(each, levels - 1)])) ?? namedRead(value);
+}
+
+/** `value` named in its place. */
+function namedRead(value: unknown): Read {
+  return { value: nameOf(value), facts: NAMED };
 }
 
 const NO_TEXT = "string with an unpaired surrogate";
@@ -412,11 +447,6 @@ interface Node {
   parts: Part[];
   /** Where how it holds its values puts it outside the model, what it is named. */
   shape: string | undefined;
-  /** The nodes among its parts. */
-  edges: Node[];
-  index: number;
-  low: number;
-  onStack: boolean;
   /** Whether it holds itself, or is part of a value that holds it. */
   cyclic: boolean;
   /** What its JSON would be, read whole: no part cut or named for a bound. */
@@ -432,12 +462,11 @@ interface Node {
  * `TypeError` what is not a value of the model; or one that describes, naming it.
  *
  * It reads each list, set, map and record once, whatever holds it in how many places, and then
- * decides from what it read alone: which of them hold themselves (the strongly connected parts of
- * what holds what), and, from the innermost out, how deep each nests and how much it writes. One
- * whose JSON is within the bounds is copied whole. One past them is held from the top down to the
- * bound, what nests deeper named, and a part that would take what is written past the bound of
- * values named whole. What is made of a value depends on the value alone, not on the order its
- * parts are read in. Nothing is read twice, and only the levels within the bound are read by
+ * decides from what it read alone (graph.ts): which of them hold themselves, and, from the innermost
+ * out, how deep each nests and how much it writes. One whose JSON is within the bounds is copied
+ * whole. One past them is held from the top down to the bound, what nests deeper named, and one
+ * that still writes more than the bound of values is named whole. What is made of a value depends
+ * on the value alone, not on the order its parts are read in. Nothing is read twice, and only the levels within the bound are read by
  * recursion, so a value nested however deep is read in time and stack that grow with what it holds
  * and the bound.
  */
@@ -455,10 +484,8 @@ class Reading {
       return leaf.value;
     }
     const root = this.#node(value as object, metaKindOf(value) as Holder, what);
-    this.#discover(root);
-    for (const component of this.#components(root)) {
-      const cyclic = component.length > 1 || component[0]?.edges.includes(component[0]) === true;
-      for (const node of component) {
+    for (const { members, cyclic } of components(root, (node) => this.#reach(node))) {
+      for (const node of members) {
         node.cyclic = cyclic;
         if (cyclic) {
           this.#refuse(`${node.what} holds itself, which no copy of it can`);
@@ -487,6 +514,23 @@ class Reading {
   }
 
   /**
+   * `meta`, a record of a few members this library made, as {@link read} reads it; and where that
+   * names it for a bound, a record still, of its members each that holds others named, as an
+   * issue's metadata is a record whatever a decoder read.
+   */
+  readRecord(meta: Readonly<Record<string, unknown>>, what: string): Readonly<Record<string, unknown>> {
+    const made = this.read(meta, what);
+    if (typeof made === "object") {
+      return made as Readonly<Record<string, unknown>>;
+    }
+    const root = this.#nodes.get(meta) as Node;
+    const members = root.parts.map(
+      (part): [string | undefined, Read] => [part.name, part.read?.facts.height === 0 ? part.read : namedRead(part.value)],
+    );
+    return (copyOf(root.kind, members) as Read).value as Readonly<Record<string, unknown>>;
+  }
+
+  /**
    * Records what `node`'s JSON would be read whole, every node it holds measured already, and
    * copies it where that is within the bounds; every part of it is then within them too.
    */
@@ -501,9 +545,7 @@ class Reading {
       values.push([part.name, read]);
     }
     node.whole = { height: height + 1, size, whole: values.every(([, read]) => read.facts.whole) };
-    if (height + 1 <= HEIGHT && size <= SIZE) {
-      node.copy = copyOf(node.kind, values);
-    }
+    node.copy = copyOf(node.kind, values);
   }
 
   /** `part` as an issue would hold it read whole, a node by what it is read whole. */
@@ -520,8 +562,9 @@ class Reading {
 
   /**
    * `node` as an issue holds it within `levels` levels: its copy cut to them where it has one, and
-   * otherwise each part cut to a level fewer, and a part that would take what the copy writes past
-   * {@link SIZE} values named. Only a reading that describes cuts a value.
+   * otherwise each part cut to a level fewer; and named, where what that writes is still past
+   * {@link SIZE} values. Whether a value is named for its size is told by the value alone, and not
+   * by what was read before it. Only a reading that describes cuts a value.
    */
   cutNode(node: Node, levels: number): Read {
     if (node.cyclic || node.shape !== undefined || levels === 0) {
@@ -534,24 +577,19 @@ class Reading {
     if (known !== undefined) {
       return known;
     }
-    let size = 1;
-    const values: [string | undefined, Read][] = [];
-    for (const part of node.parts) {
-      let read: Read;
-      if (part.read === undefined) {
-        read = this.cutNode(part.node as Node, levels - 1);
-      } else {
-        read = part.read.facts.height < levels ? part.read : cut(part.read.value, levels - 1);
-      }
-      if (read.facts.height > 0 && sum(size, read.facts.size) > SIZE) {
-        read = { value: nameOf(part.value), facts: NAMED };
-      }
-      size = sum(size, read.facts.size);
-      values.push([part.name, read]);
-    }
-    const made = copyOf(node.kind, values);
+    const made = copyOf(node.kind, this.#cutParts(node, levels)) ?? namedRead(node.value);
     node.cuts.set(levels, made);
     return made;
+  }
+
+  /** Each part of `node`, cut to a level fewer than `levels`. */
+  #cutParts(node: Node, levels: number): [string | undefined, Read][] {
+    return node.parts.map((part) => {
+      if (part.read === undefined) {
+        return [part.name, this.cutNode(part.node as Node, levels - 1)];
+      }
+      return [part.name, part.read.facts.height < levels ? part.read : cut(part.read.value, levels - 1)];
+    });
   }
 
   /** What `value` is where it is no list, set, map or record still to read, and `undefined` where it is one. */
@@ -564,7 +602,7 @@ class Reading {
       const unmade = unmadeWords(value);
       return this.#named(
         unmade === undefined
-          ? `${what} is a ${nameOf(value)}, which an issue's metadata does not hold`
+          ? `${what} is ${aNameOf(value)}, which an issue's metadata does not hold`
           : `${what} is ${unmade}: a library built on Raoh and the application using it have to share one`,
         nameOf(value),
       );
@@ -579,7 +617,7 @@ class Reading {
       return { value: issues, facts: issuesFacts(issues) };
     }
     if (!holdsOthers(kind)) {
-      return { value, facts: SCALAR };
+      return { value, facts: scalarFacts(value, kind) };
     }
     const facts = held.get(value as object);
     return facts === undefined ? undefined : { value, facts };
@@ -605,10 +643,6 @@ class Reading {
       what,
       parts: [],
       shape: undefined,
-      edges: [],
-      index: -1,
-      low: 0,
-      onStack: false,
       cyclic: false,
       whole: undefined,
       copy: undefined,
@@ -618,24 +652,19 @@ class Reading {
     return node;
   }
 
-  /** Reads what each list, set, map and record reachable from `root` holds, once each. */
-  #discover(root: Node): void {
-    const pending = [root];
-    for (let node = pending.pop(); node !== undefined; node = pending.pop()) {
-      for (const [name, value, what] of this.#partsOf(node)) {
-        const read = this.#leaf(value, what);
-        let found: Node | undefined;
-        if (read === undefined) {
-          found = this.#nodes.get(value as object);
-          if (found === undefined) {
-            found = this.#node(value as object, metaKindOf(value) as Holder, what);
-            pending.push(found);
-          }
-          node.edges.push(found);
-        }
-        node.parts.push({ name, value, what, read, node: found });
+  /** Reads what `node` holds, and gives the lists, sets, maps and records among it not held yet. */
+  #reach(node: Node): Node[] {
+    const edges: Node[] = [];
+    for (const [name, value, what] of this.#partsOf(node)) {
+      const read = this.#leaf(value, what);
+      let found: Node | undefined;
+      if (read === undefined) {
+        found = this.#nodes.get(value as object) ?? this.#node(value as object, metaKindOf(value) as Holder, what);
+        edges.push(found);
       }
+      node.parts.push({ name, value, what, read, node: found });
     }
+    return edges;
   }
 
   /**
@@ -689,56 +718,6 @@ class Reading {
     this.#refuse(refusal);
     node.shape = name;
     return [];
-  }
-
-  /**
-   * The strongly connected parts of what holds what, from `root`, each after every part it holds:
-   * Tarjan's algorithm, walked with a stack of its own.
-   */
-  #components(root: Node): Node[][] {
-    const out: Node[][] = [];
-    const stack: Node[] = [];
-    let index = 0;
-    const enter = (node: Node): void => {
-      node.index = index;
-      node.low = index;
-      index += 1;
-      stack.push(node);
-      node.onStack = true;
-    };
-    enter(root);
-    const walk: { node: Node; next: number }[] = [{ node: root, next: 0 }];
-    while (walk.length > 0) {
-      const top = walk[walk.length - 1] as { node: Node; next: number };
-      const { node } = top;
-      if (top.next < node.edges.length) {
-        const child = node.edges[top.next] as Node;
-        top.next += 1;
-        if (child.index < 0) {
-          enter(child);
-          walk.push({ node: child, next: 0 });
-        } else if (child.onStack) {
-          node.low = Math.min(node.low, child.index);
-        }
-        continue;
-      }
-      walk.pop();
-      const parent = walk[walk.length - 1];
-      if (parent !== undefined) {
-        parent.node.low = Math.min(parent.node.low, node.low);
-      }
-      if (node.low === node.index) {
-        const component: Node[] = [];
-        let member: Node;
-        do {
-          member = stack.pop() as Node;
-          member.onStack = false;
-          component.push(member);
-        } while (member !== node);
-        out.push(component);
-      }
-    }
-    return out;
   }
 
 }

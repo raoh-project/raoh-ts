@@ -47,7 +47,7 @@ export class Issue {
     this.givenMessage = init.message === undefined ? undefined : text(init.message, "an issue's message");
     this.path = init.path === undefined ? Path.ROOT : heldPath(init.path);
     // What an issue says is fixed when it is made: readonly holds only in TypeScript.
-    madeHere(this);
+    madeHere(this, Issue);
   }
 
   static {
@@ -108,7 +108,7 @@ export class Issues implements Iterable<Issue> {
       list.push(issue);
     }
     this.#list = Object.freeze(list);
-    madeHere(this);
+    madeHere(this, Issues);
   }
 
   static {

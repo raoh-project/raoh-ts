@@ -8,21 +8,22 @@
 // and a decimal decoder sees the scale 1. `undefined` is an absent value, at the top as much
 // as an object's member.
 
+import { string } from "./arguments.ts";
 import { Decimal } from "./decimal.ts";
 import { exactlyOf, madeHere, tagged } from "./copy.ts";
-import { GETTER, elementAt, entriesOf, entryOf, holds, isMap, isRecord, nameOf, ownProperties, ownProperty } from "./data.ts";
+import { GETTER, aNameOf, elementAt, entriesOf, entryOf, holds, isMap, isRecord, nameOf, ownProperties, ownProperty } from "./data.ts";
 
 /** A number of the input model: the text it is written with. */
 export class JsonNumber {
   readonly lexeme: string;
 
   constructor(lexeme: string) {
-    if (typeof lexeme !== "string" || !LEXEME.test(lexeme)) {
+    if (!LEXEME.test(string(lexeme, "a JSON number"))) {
       throw new SyntaxError(`${JSON.stringify(lexeme)} is not a JSON number`);
     }
     this.lexeme = lexeme;
     // The lexeme was read as a number once, and no one holding it can make it another text.
-    madeHere(this);
+    madeHere(this, JsonNumber);
   }
 
   static {
@@ -106,7 +107,7 @@ export function kindOf(value: unknown): Kind {
       if (isMap(value) || isRecord(value)) {
         return "object";
       }
-      throw new TypeError(`a ${nameOf(value)} is no value of the input model`);
+      throw new TypeError(`${aNameOf(value)} is no value of the input model`);
     default:
       throw new TypeError(`a ${typeof value} is no value of the input model`);
   }
@@ -252,7 +253,7 @@ export function memberOf(value: object, name: string): unknown {
  *   holds an unpaired surrogate, none of which is in the input model
  */
 export function parse(text: string): unknown {
-  const reader = new Reader(text);
+  const reader = new Reader(string(text, "a JSON text"));
   reader.space();
   const value = reader.value(0);
   reader.space();

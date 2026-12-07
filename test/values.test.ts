@@ -3,13 +3,14 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { comparand } from "../src/meta.ts";
+import { Comparison, comparand } from "../src/meta.ts";
 import {
   Decimal,
   Decoder,
   Float,
   Issue,
   Issues,
+  JsonNumber,
   LocalDate,
   Messages,
   Path,
@@ -200,6 +201,11 @@ test("reads a value of the library's only where its own constructor made it, and
   assert.throws(() => new Issue("custom", { meta: { fake } }), TypeError);
   assert.throws(() => decimal().min(fake), TypeError);
   assert.throws(() => decimal().decode(fake), TypeError);
+  // What is recorded is which class's constructor made it, not its prototype, which the caller of
+  // a constructor chooses: a decimal made with the prototype of Issues is neither.
+  const posing = Reflect.construct(Decimal, [1n, 0], Issues) as unknown;
+  assert.equal(messageForm(posing), "<Issues>");
+  assert.throws(() => new Issue("custom", { meta: { posing } }), TypeError);
 
   // What the library made is frozen, so nothing can be put on it in place of its methods.
   const values = ValueSet.of([1, 2]);
@@ -327,6 +333,22 @@ test("keeps the JSON of every issue within the bound, whatever it is made of", (
     held = held.left as Record<string, unknown>;
   }
   assert.equal(held.right, "Object");
+
+  // A float JSON cannot carry as a number is written as an object of its tag, a level deeper.
+  assert.doesNotThrow(() => new Issue("custom", { meta: { v: nested(999, 0) } }));
+  assert.throws(() => new Issue("custom", { meta: { v: nested(999, Number.NaN) } }), { name: "TypeError", message: /1000 levels/ });
+
+  // A value past the bound of values is named whole, whatever order its parts are in: two parts
+  // that each fit and together do not. An issue's metadata stays a record, its parts named.
+  let half: unknown = 0;
+  for (let i = 0; i < 18; i += 1) {
+    half = [half, half];
+  }
+  const describe = (value: unknown) => decoder(() => ok(value)).metaValue(value);
+  assert.equal(describe([half, [half]]), "Array");
+  assert.equal(describe([[half], half]), "Array");
+  const missing = list(decoder(() => ok(half))).containsAll([half]).decode([]);
+  assert.deepEqual(missing.issues?.list[0]?.meta, { expected: "Array", missing: "Array" });
 });
 
 test("describes a value by what it is, wherever its parts are reached and in whatever order", () => {
@@ -423,6 +445,30 @@ test("compares a fixed value as the value it was fixed from", () => {
     assert.equal(same(fixed, b), same(a, b));
     assert.equal(same(b, fixed), same(b, a));
   }
+
+  // A value held in many places is fixed once: forty levels of one list held twice.
+  let doubled: unknown = 0;
+  for (let i = 0; i < 40; i += 1) {
+    doubled = [doubled, doubled];
+  }
+  assert.equal(same(comparand(doubled), doubled), true);
+
+  // How a value is compared is fixed with it: a list outside the model for holding itself is
+  // compared as itself alone after it no longer does.
+  const selfHeld: unknown[] = [];
+  selfHeld.push(selfHeld);
+  const containing = list(decoder((input) => ok(input))).contains(selfHeld);
+  selfHeld.length = 0;
+  assert.equal(containing.decode([[]]).issues?.list[0]?.code, "missing_element");
+  assert.equal(containing.decode([selfHeld]).issues, undefined);
+
+  // What a comparison decides of a value does not depend on what it compared before.
+  const empty = new Array(1);
+  const a = nested(1000, empty);
+  const b = nested(1000, empty);
+  const warm = new Comparison();
+  warm.same(empty, []);
+  assert.equal(warm.same(a, b), same(a, b));
 });
 
 test("makes a value of the library's only through what checks it, and compares one it did not make as itself alone", () => {
@@ -466,6 +512,17 @@ test("writes a message no further than it stops, however much the value holds", 
 
 test("names in an error what it was handed, without writing it as text", () => {
   const scale = { toString: never, valueOf: never };
-  assert.throws(() => new Decimal(1n, scale as never), { name: "RangeError", message: /not a Object/ });
+  assert.throws(() => new Decimal(1n, scale as never), { name: "RangeError", message: /not an Object/ });
   assert.doesNotThrow(() => field("a", int()));
+  // What reads a string refuses anything else before it asks it for anything.
+  const posing = { toString: never, toJSON: never, startsWith: never, charCodeAt: never, [Symbol.toPrimitive]: never } as never;
+  for (const read of [
+    () => new JsonNumber(posing),
+    () => Path.parse(posing),
+    () => LocalDate.parse(posing),
+    () => Decimal.parse(posing),
+    () => int().decodeJson(posing),
+  ]) {
+    assert.throws(read, { name: "TypeError", message: /is a string, not an Object/ });
+  }
 });
