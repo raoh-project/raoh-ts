@@ -312,6 +312,13 @@ number has already been converted, so a decoder reads the number it is, not the 
 `1.50` read by `JSON.parse` is 1.5, and `decimal()` gives it with scale 1; an integer beyond 2⁵³
 has already been rounded. Read the text with `parse` where that matters.
 
+A value that holds one part in many places denotes the JSON text with the part written at each,
+and a decoder reads it as it would that text: the part once at each place, with each place's
+issues at its own path. So decoding it takes as long as decoding the text would, and a value of a
+few objects, each holding the one below twice, denotes a text, and gives issues, that grow twice
+over with each level. `parse` never makes such a value; one the application builds is read as
+what it denotes.
+
 `stringify(value)` writes a value of the input model back as JSON text, reading it by the same
 rule, so that whatever it writes `parse` reads back as the value it was:
 each number as its lexeme and each object's members in order. It is how a value is handed on to
