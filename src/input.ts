@@ -9,7 +9,8 @@
 // as an object's member.
 
 import { Decimal } from "./decimal.ts";
-import { ofThisCopy, tagOf } from "./copy.ts";
+import { exactlyOf, tagged } from "./copy.ts";
+import { GETTER, elementAt, entriesOf, entryOf, holds, isRecord, nameOf, ownProperties, ownProperty } from "./data.ts";
 
 /** A number of the input model: the text it is written with. */
 export class JsonNumber {
@@ -24,8 +25,8 @@ export class JsonNumber {
     Object.freeze(this);
   }
 
-  get [Symbol.toStringTag](): string {
-    return tagOf("JsonNumber");
+  static {
+    tagged(this, "JsonNumber");
   }
 
   toString(): string {
@@ -72,6 +73,9 @@ export type Kind = "null" | "boolean" | "number" | "string" | "array" | "object"
  * instance of a class of the program's. A value that holds its data elsewhere — a `Date`, a `Set`,
  * a `String` or `Number` object, a typed array, a function — is no value of the input model, and
  * reading it as an object of no members, or of its characters, would read something it is not.
+ * A value is read by what it holds and runs no code of the program's (data.ts): a member that is a
+ * getter is refused where it is read, and an object whose class computes its `Symbol.toStringTag`
+ * is no object of the input model.
  *
  * @throws {TypeError} for a value that is no value of the input model
  */
@@ -92,17 +96,17 @@ export function kindOf(value: unknown): Kind {
       wellFormed(value);
       return "string";
     case "object":
-      if (ofThisCopy(value, JsonNumber, "JsonNumber") || ofThisCopy(value, Decimal, "Decimal")
+      if (exactlyOf(value, JsonNumber, "JsonNumber") || exactlyOf(value, Decimal, "Decimal")
         || rawNumber(value) !== undefined) {
         return "number";
       }
       if (Array.isArray(value)) {
         return "array";
       }
-      if (value instanceof Map || Object.prototype.toString.call(value) === "[object Object]") {
+      if (value instanceof Map || isRecord(value)) {
         return "object";
       }
-      throw new TypeError(`${Object.prototype.toString.call(value)} is no value of the input model`);
+      throw new TypeError(`a ${nameOf(value)} is no value of the input model`);
     default:
       throw new TypeError(`a ${typeof value} is no value of the input model`);
   }
@@ -119,17 +123,26 @@ function wellFormed(text: string): string {
 /**
  * The elements of an array of the input model, in order.
  *
- * @throws {TypeError} for an array with a hole, a place no value is at, which no JSON text writes
+ * @throws {TypeError} for an array with a hole, a place no value is at, which no JSON text writes,
+ *   and for one with an element that is a getter
  */
 export function elementsOf(value: readonly unknown[]): unknown[] {
   const out: unknown[] = [];
   for (let i = 0; i < value.length; i += 1) {
-    if (!(i in value)) {
+    if (!holds(value, i)) {
       throw new TypeError(`an array with no element at ${i} is no value of the input model`);
     }
-    out.push(value[i]);
+    out.push(readable(elementAt(value, i), `the element at ${i}`));
   }
   return out;
+}
+
+/** `value`, refused where it is a getter: what a getter gives is what code computes, and no value handed over. */
+function readable(value: unknown, what: string): unknown {
+  if (value === GETTER) {
+    throw new TypeError(`${what} is a getter, which is code and no value of the input model`);
+  }
+  return value;
 }
 
 const isRawJSON = (JSON as { isRawJSON?: (value: unknown) => boolean }).isRawJSON;
@@ -144,11 +157,20 @@ function rawNumber(value: unknown): string | undefined {
   if (isRawJSON === undefined || !isRawJSON(value)) {
     return undefined;
   }
-  const text = (value as { rawJSON: string }).rawJSON;
+  const text = String(ownProperty(value as object, "rawJSON"));
   if (!LEXEME.test(text)) {
     throw new TypeError(`raw JSON ${text} is not a number, and only a number is read from raw JSON`);
   }
   return text;
+}
+
+/** The text of a number `JSON.rawJSON` made; `undefined` for any other value, raw JSON of a string included. */
+export function rawNumberOf(value: unknown): string | undefined {
+  if (isRawJSON === undefined || !isRawJSON(value)) {
+    return undefined;
+  }
+  const text = ownProperty(value as object, "rawJSON");
+  return typeof text === "string" && LEXEME.test(text) ? text : undefined;
 }
 
 /** Whether `value` is an object of the input model. */
@@ -163,10 +185,10 @@ export function isObject(value: unknown): value is object {
  * scale, so that `decimal()` reads back the decimal it is, trailing zeros and all.
  */
 export function lexemeOf(value: unknown): string | undefined {
-  if (ofThisCopy(value, JsonNumber, "JsonNumber")) {
+  if (exactlyOf(value, JsonNumber, "JsonNumber")) {
     return value.lexeme;
   }
-  if (ofThisCopy(value, Decimal, "Decimal")) {
+  if (exactlyOf(value, Decimal, "Decimal")) {
     return value.toString();
   }
   const raw = rawNumber(value);
@@ -192,29 +214,34 @@ export function lexemeOf(value: unknown): string | undefined {
  * The members of an object of the input model, in order; a member whose value is `undefined` is
  * absent.
  *
- * @throws {TypeError} for a `Map` with a key that is not a string, and for a name that is not a
- *   sequence of Unicode scalar values: no JSON text names a member so
+ * @throws {TypeError} for a `Map` with a key that is not a string, for a name that is not a
+ *   sequence of Unicode scalar values, as no JSON text names a member so, and for a member that is
+ *   a getter
  */
 export function membersOf(value: object): [string, unknown][] {
-  const entries = value instanceof Map ? [...(value as Map<unknown, unknown>).entries()] : Object.entries(value);
+  const entries = value instanceof Map ? entriesOf(value as Map<unknown, unknown>) : ownProperties(value);
   const out: [string, unknown][] = [];
   for (const [name, member] of entries) {
     if (typeof name !== "string") {
-      throw new TypeError(`a Map with the key ${String(name)}, which is not a string, is no object of the input model`);
+      throw new TypeError(`a Map with the key ${nameOf(name)}, which is not a string, is no object of the input model`);
     }
     if (member !== undefined) {
-      out.push([wellFormed(name), member]);
+      out.push([wellFormed(name), readable(member, `the member ${JSON.stringify(name)}`)]);
     }
   }
   return out;
 }
 
-/** The member of an object of the input model, or `undefined` where it is absent. */
+/**
+ * The member of an object of the input model, or `undefined` where it is absent.
+ *
+ * @throws {TypeError} for a member that is a getter
+ */
 export function memberOf(value: object, name: string): unknown {
   if (value instanceof Map) {
-    return (value as Map<unknown, unknown>).get(name);
+    return entryOf(value as Map<unknown, unknown>, name);
   }
-  return Object.prototype.hasOwnProperty.call(value, name) ? (value as Record<string, unknown>)[name] : undefined;
+  return readable(ownProperty(value, name), `the member ${JSON.stringify(name)}`);
 }
 
 /**

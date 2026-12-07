@@ -116,22 +116,37 @@ metadata value is written as the Raoh Specification observes it
 | int32, int64 | a number, all its digits |
 | float32, float64 | its canonical decimal as a number (`0.1` for the float32 nearest 0.1, `1.0E7`), or `{"float": "-0"}`, `{"float": "NaN"}`, `{"float": "+Infinity"}`, `{"float": "-Infinity"}` |
 | decimal | a string, at its scale (`"1.50"`, `"1E+3"`) |
-| list | an array |
+| list, set | an array |
+| map, record | an object; a map's key that is not a string is named by its message form |
+| temporal | its text |
 | the candidates of `one_of_failed` | an array of `{candidate, issues}`, each issue `{path, code, message, meta}` with no `messageKey`, as the specification observes the issues type |
 
 No number is rounded on the way out: an int64 beyond 2⁵³ is written with all its digits through
 `JSON.rawJSON`. On an engine that has no `JSON.rawJSON`, a number that a JavaScript number would
-change makes `JSON.stringify` throw a `RangeError`, rather than write another number. JSON holds
-no value inside itself: an issue whose metadata holds an array or a plain object that holds itself
-is refused with a `TypeError` when it is made, and one that holds such a map or value of a class
-when it is written as JSON.
+change makes `JSON.stringify` throw a `RangeError`, rather than write another number.
+
+An issue's metadata holds values of the value model — null, booleans, strings, numbers, bigints,
+`Float`, `Decimal`, `JsonNumber`, the temporal values, the issues of a `one_of_failed` — and
+lists, sets, maps and records of them. An issue holds a fixed copy, made when it is made, and
+refuses with a `TypeError` anything else: a function, a `Date`, an object with a getter or one
+whose class computes its `Symbol.toStringTag`, an instance of a class extending one of this
+library's, and a value that holds itself. What a decoder decoded and puts in an issue, as
+`unique()` puts the duplicates, is held as it is where it is such a value, and by its name
+(`Date`) where it is not, since a function given to the decoder may have made it anything.
+
+Reading a value runs none of the program's code. A decoder, an issue, a message and the JSON read
+an object by its own properties that hold values, an array by its indexes, a `Map` and a `Set` by
+what `Map` and `Set` hold, and this library's values through its own classes. A member that is a
+getter is refused where a decoder reads it, and a `toString`, `toJSON`, `equals` or iterator the
+program defines is never called: `same` compares a value that is none of the model's as itself
+alone. A `Proxy` is what JavaScript leaves no way around: it is read through its traps.
 
 A message writes each metadata value in its message form, which `messageForm` gives: the
 specification's forms for the types that have one, and for the values of the others that metadata
 holds a bigint in decimal, a set as a list, a map as `{key: value}` and a record as
-`{name: value}`. It never throws: a function is `<function>`, a value held in itself `<cycle>`, a
-value deeper than 16 or past the first 1000 a message writes `…`, and a value that throws when read,
-as a getter or a proxy may, `<unreadable>`.
+`{name: value}`. It answers for any value: one that is no value of the model is written by its
+name (`<Date>`, `<function>`), a getter as `<getter>`, a value held in itself as `<cycle>`, and a
+value deeper than 16 or past the first 1000 a message writes as `…`.
 
 ## Combining decoders
 

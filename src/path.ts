@@ -1,6 +1,7 @@
 // Where in the input an issue is.
 
-import { ofThisCopy, tagOf } from "./copy.ts";
+import { ofThisCopy, tagged } from "./copy.ts";
+import { inWords } from "./data.ts";
 
 /**
  * A step into the input: a reference token of a JSON Pointer (RFC 6901). It is the name of an
@@ -29,8 +30,8 @@ export class Path {
     this.#segment = segment;
   }
 
-  get [Symbol.toStringTag](): string {
-    return tagOf("Path");
+  static {
+    tagged(this, "Path");
   }
 
   /** The path of the given segments, from the root; an index is its decimal text. */
@@ -135,6 +136,6 @@ export class Path {
 /** `path`, refused where another copy of the library made it. */
 function thisCopys(path: Path): void {
   if (!ofThisCopy(path, Path, "Path")) {
-    throw new TypeError(`${String(path)} is not a Path`);
+    throw new TypeError(`${inWords(path)} is not a Path`);
   }
 }

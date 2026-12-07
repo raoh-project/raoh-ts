@@ -3,6 +3,7 @@
 import { Decimal } from "./decimal.ts";
 import { Chain, type Run } from "./decoder.ts";
 import { Float, type Width, nearestFloat } from "./float.ts";
+import { inWords } from "./data.ts";
 import { kindOf, lexemeOf } from "./input.ts";
 import { Issue, type Result, failed, ok } from "./issue.ts";
 import { compareValues, includesSame } from "./meta.ts";
@@ -254,7 +255,7 @@ export class StringDecoder extends Chain<string> {
   /** The string in the Unicode 18.0.0 normalization form `form`, NFC where none is given. */
   normalize(form: Form = "NFC"): this {
     if (form !== "NFC" && form !== "NFD" && form !== "NFKC" && form !== "NFKD") {
-      throw new RangeError(`${String(form)} is none of the normalization forms`);
+      throw new RangeError(`${inWords(form)} is none of the normalization forms`);
     }
     return this.#map((s) => normalize(form, s));
   }

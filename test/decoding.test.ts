@@ -39,8 +39,10 @@ import {
   ok,
   optionalField,
   parse,
+  same,
   string,
   stringify,
+  decoder,
 } from "../src/index.ts";
 
 const CATALOG_JA_TEXT = "raoh.required=必須です";
@@ -464,16 +466,13 @@ test("writes the duplicates of records in a message and as JSON, a bigint as the
   assert.match(JSON.stringify(handed), /"meta":\{"duplicates":\[\{"n":9007199254740993\}\]\}/);
 });
 
-test("writes any value in a message without throwing, and says where it stopped", () => {
+test("writes any value in a message by what it holds, and says where it stopped", () => {
   const cycle: unknown[] = [1];
   cycle.push(cycle);
   let deep: unknown = 0;
   for (let i = 0; i < 20; i += 1) {
     deep = [deep];
   }
-  const throwing = { get a(): unknown { throw new Error("no"); } };
-  const revoked = Proxy.revocable({}, {});
-  revoked.revoke();
   class Point {
     readonly x = 1;
     readonly y = 2;
@@ -491,25 +490,115 @@ test("writes any value in a message without throwing, and says where it stopped"
   assert.equal(messageForm(cycle), "[1, <cycle>]");
   assert.equal(messageForm(deep), `${"[".repeat(16)}…${"]".repeat(16)}`);
   assert.equal(messageForm(() => 1), "<function>");
-  assert.equal(messageForm(Symbol("s")), "Symbol(s)");
+  assert.equal(messageForm(Symbol("s")), "<symbol>");
+  assert.equal(messageForm(new Date(0)), "<Date>");
   assert.equal(messageForm(undefined), "undefined");
-  assert.equal(messageForm(throwing), "<unreadable>");
-  assert.equal(messageForm(revoked.proxy), "<unreadable>");
   const many = messageForm(Array.from({ length: 2000 }, (_, i) => i));
   assert.ok(many.endsWith(", 998, …]"), many.slice(-20));
 });
 
-test("refuses metadata that holds itself, where the issue is made or where it is written as JSON", () => {
+test("reads a value by what it holds, and runs none of the program's code to read it", () => {
+  let ran = 0;
+  const run = (): never => {
+    ran += 1;
+    throw new Error("the program's code ran");
+  };
+  // Every way a value can make reading it run code: a getter of its own, a method the library
+  // would otherwise call by its name, a computed tag, a subclass's override of Map or Decimal.
+  class Computed {
+    readonly x = 1;
+    toString(): string {
+      return run();
+    }
+    toJSON(): unknown {
+      return run();
+    }
+    equals(): boolean {
+      return run();
+    }
+    [Symbol.iterator](): Iterator<unknown> {
+      return run();
+    }
+  }
+  const getter = Object.defineProperty({ x: 1 }, "y", { get: run, enumerable: true });
+  const element = Object.defineProperty([1, 2], 1, { get: run, enumerable: true });
+  class Tagged {
+    get [Symbol.toStringTag](): string {
+      return run();
+    }
+  }
+  class Entries extends Map<string, unknown> {
+    override get(): unknown {
+      return run();
+    }
+    override entries(): MapIterator<[string, unknown]> {
+      return run();
+    }
+  }
+  class Wider extends Decimal {
+    override toString(): string {
+      return run();
+    }
+  }
+
+  // A message writes what each holds, and names what is no value of the model.
+  assert.equal(messageForm(new Computed()), "{x: 1}");
+  assert.equal(messageForm(getter), "{x: 1, y: <getter>}");
+  assert.equal(messageForm(element), "[1, <getter>]");
+  assert.equal(messageForm(new Tagged()), "<Tagged>");
+  assert.equal(messageForm(new Entries([["a", 1]])), "{a: 1}");
+  assert.equal(messageForm(new Wider(1n, 0)), "<Wider>");
+
+  // A decoder reads the same, and refuses what it cannot read without running code.
+  const pair = object(field("x", int()), field("y", int()));
+  assert.throws(() => pair.decode(getter), { name: "TypeError", message: /member "y" is a getter/ });
+  assert.throws(() => list(int()).decode(element), { name: "TypeError", message: /element at 1 is a getter/ });
+  assert.throws(() => pair.decode(new Tagged()), TypeError);
+  assert.throws(() => decimal().decode(new Wider(1n, 0)), TypeError);
+  assert.deepEqual(dict(int()).decode(new Entries([["a", 1]])).value, new Map([["a", 1]]));
+  assert.deepEqual(object(field("x", int())).decode(new Computed()).value, [1]);
+
+  // An issue admits only values of the model, and holds a copy of each.
+  const refused: [string, unknown, RegExp][] = [
+    ["a Date", new Date(0), /a Date, which an issue's metadata does not hold/],
+    ["a function", () => 1, /a function/],
+    ["a getter", getter, /y is a getter/],
+    ["a computed tag", new Tagged(), /a Tagged/],
+    ["a subclass of Decimal", new Wider(1n, 0), /a Wider/],
+  ];
+  for (const [what, value, message] of refused) {
+    assert.throws(() => new Issue("custom", { meta: { value } }), { name: "TypeError", message }, what);
+  }
+  const held = new Issue("custom", { meta: { point: new Computed(), map: new Entries([["a", 1]]) } });
+  assert.equal(held.message(Messages.english.withOverrides({ custom: "{point} {map}" })), "{x: 1} {a: 1}");
+  assert.equal(JSON.stringify(held.toJSON().meta), '{"point":{"x":1},"map":{"a":1}}');
+
+  // What a decoder made and puts in an issue is held as it is where it is data, and by its name
+  // where it is not; values the program made are compared by what they hold, or as themselves.
+  const at = new Date(0);
+  const stamps = list(decoder(() => ok(at))).unique();
+  assert.equal(stamps.decode([1, 2]).issues?.list[0]?.message(), "must not contain duplicates: [Date]");
+  const points = list(decoder(() => ok(new Computed()))).unique();
+  assert.equal(points.decode([1, 2]).issues?.list[0]?.message(), "must not contain duplicates: [{x: 1}]");
+  assert.equal(same(new Computed(), new Computed()), true);
+  assert.equal(same(new Tagged(), new Tagged()), false);
+
+  assert.equal(ran, 0);
+});
+
+test("refuses metadata that holds itself when the issue is made, whatever holds it", () => {
   const record: Record<string, unknown> = {};
   record.self = record;
-  assert.throws(() => new Issue("custom", { meta: { record } }), { name: "TypeError", message: /holds itself/ });
-
-  // A map is kept as it is, and is refused only where JSON is written: a message writes it.
   const map = new Map<string, unknown>();
   map.set("self", map);
-  const issue = new Issue("custom", { meta: { map } });
-  assert.equal(issue.message(Messages.english.withOverrides({ custom: "{map}" })), "{self: <cycle>}");
-  assert.throws(() => JSON.stringify(issue), { name: "TypeError", message: /holds itself/ });
+  const set = new Set<unknown>();
+  set.add(set);
+  for (const value of [record, map, set]) {
+    assert.throws(() => new Issue("custom", { meta: { value } }), { name: "TypeError", message: /holds itself/ });
+  }
+  // A value held twice is no cycle.
+  const shared = [1];
+  assert.deepEqual(new Issue("custom", { meta: { both: [shared, shared] } }).meta.both, [[1], [1]]);
 });
 
 test("refuses, when it is made, a value its type does not hold", () => {

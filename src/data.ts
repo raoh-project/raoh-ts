@@ -1,0 +1,134 @@
+// Reading what a value holds without running code of the program's.
+//
+// A getter, a `toString`, a `toJSON`, an `equals`, an iterator, a `Symbol.toStringTag` a class
+// computes, and a method a subclass of `Map` overrides are code of the program's, which reading a
+// value the usual way runs: it can throw, never return, change what it reads, or answer differently
+// each time. This library reads a value it is handed by what the value holds instead: an own
+// property whose descriptor holds a value, an element of an array by its index, the entries of a
+// `Map` and the members of a `Set` by the methods of `Map` and `Set` themselves, and a value of one
+// of its own classes through that class. A property that is a getter is not read: whoever reads
+// says so.
+//
+// A `Proxy` runs one of its traps on each of these reads, and JavaScript gives no way to tell a
+// proxy from what it stands for: a proxy is read as its traps answer, and what one throws is
+// thrown.
+
+const mapEntries = Map.prototype.entries;
+const mapGet = Map.prototype.get;
+const setValues = Set.prototype.values;
+
+/** What a getter is in place of the value it would give. */
+export const GETTER: unique symbol = Symbol("getter");
+
+/** The value of `value`'s own property `name`: `undefined` where it has none, and {@link GETTER} where it is a getter. */
+export function ownProperty(value: object, name: string): unknown {
+  const found = Object.getOwnPropertyDescriptor(value, name);
+  if (found === undefined) {
+    return undefined;
+  }
+  return "value" in found ? found.value : GETTER;
+}
+
+/**
+ * The enumerable own properties of `value` named by strings, in the order `Object.entries` gives
+ * them; a getter is {@link GETTER} in place of its value.
+ */
+export function ownProperties(value: object): [string, unknown][] {
+  const out: [string, unknown][] = [];
+  for (const name of Reflect.ownKeys(value)) {
+    if (typeof name !== "string") {
+      continue;
+    }
+    const found = Object.getOwnPropertyDescriptor(value, name);
+    if (found !== undefined && found.enumerable === true) {
+      out.push([name, "value" in found ? found.value : GETTER]);
+    }
+  }
+  return out;
+}
+
+/**
+ * The element of `array` at `index`: `undefined` where the array has none there, a hole, and
+ * {@link GETTER} where it is a getter.
+ */
+export function elementAt(array: readonly unknown[], index: number): unknown {
+  return ownProperty(array, String(index));
+}
+
+/** Whether `array` holds an element, or a getter, at `index`. */
+export function holds(array: readonly unknown[], index: number): boolean {
+  return Object.getOwnPropertyDescriptor(array, String(index)) !== undefined;
+}
+
+/** The entries of `map`, as `Map` itself holds them, whatever class extends it. */
+export function entriesOf<K, V>(map: ReadonlyMap<K, V>): [K, V][] {
+  return [...(mapEntries.call(map) as IterableIterator<[K, V]>)];
+}
+
+/** The value `map` holds for `key`, as `Map` itself holds it. */
+export function entryOf<K, V>(map: ReadonlyMap<K, V>, key: K): V | undefined {
+  return mapGet.call(map, key) as V | undefined;
+}
+
+/** The members of `set`, as `Set` itself holds them, whatever class extends it. */
+export function membersOfSet<E>(set: ReadonlySet<E>): E[] {
+  return [...(setValues.call(set) as IterableIterator<E>)];
+}
+
+/**
+ * The `Symbol.toStringTag` of `value`, found on it or its prototypes as `Object.prototype.toString`
+ * finds it: `undefined` where none has one, and {@link GETTER} where the first that has one computes
+ * it.
+ */
+export function toStringTagOf(value: object): unknown {
+  for (let at: object | null = value; at !== null; at = Object.getPrototypeOf(at) as object | null) {
+    const found = Object.getOwnPropertyDescriptor(at, Symbol.toStringTag);
+    if (found !== undefined) {
+      return "value" in found ? found.value : GETTER;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Whether `value` is an object whose data are its own properties: a plain object, one of no
+ * prototype, or an instance of a class of the program's. A value that holds its data elsewhere — a
+ * `Date`, a `Map`, a `Set`, a `String` or `Number` object, a typed array, a function — is not, and
+ * nor is one whose class computes what it is called, which would run that code to say.
+ */
+export function isRecord(value: unknown): value is object {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return false;
+  }
+  return toStringTagOf(value) !== GETTER && Object.prototype.toString.call(value) === "[object Object]";
+}
+
+/**
+ * `value` as an error message names what it was handed: a value that is no object as `String`
+ * writes it, and an object as an instance of its class, since writing it as text would run its
+ * `toString`.
+ */
+export function inWords(value: unknown): string {
+  return (typeof value === "object" && value !== null) || typeof value === "function" ? `a ${nameOf(value)}` : String(value);
+}
+
+/**
+ * What `value` is, in JavaScript's words, for saying what was found where a value of the model was
+ * to be: its type where it is no object, and otherwise the name of its class, read as it is held
+ * (`Date`, `Point`), or `Object` where that is not held as a value.
+ */
+export function nameOf(value: unknown): string {
+  if (value === null) {
+    return "null";
+  }
+  if (typeof value !== "object") {
+    return typeof value;
+  }
+  const prototype = Object.getPrototypeOf(value) as object | null;
+  if (prototype === null) {
+    return "Object";
+  }
+  const type = ownProperty(prototype, "constructor");
+  const name = typeof type === "function" ? ownProperty(type, "name") : undefined;
+  return typeof name === "string" && name !== "" ? name : "Object";
+}

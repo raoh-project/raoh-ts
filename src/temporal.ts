@@ -22,7 +22,8 @@ import {
   readOffsetDateTime,
   readTime,
 } from "@raoh/notation-199x";
-import { ofThisCopy, tagOf } from "./copy.ts";
+import { exactlyOf, ofThisCopy, tagged } from "./copy.ts";
+import { inWords } from "./data.ts";
 
 const SECONDS_PER_DAY = 86_400n;
 
@@ -79,8 +80,8 @@ export class LocalDate {
     return "value" in read ? dateOf(read.value) : undefined;
   }
 
-  get [Symbol.toStringTag](): string {
-    return tagOf("LocalDate");
+  static {
+    tagged(this, "LocalDate");
   }
 
   /** Whether `other` is the same date. */
@@ -91,7 +92,7 @@ export class LocalDate {
   /** -1, 0 or 1 as this date is before, the same as or after `other`. */
   compare(other: LocalDate): number {
     if (!ofThisCopy(other, LocalDate, "LocalDate")) {
-      throw new TypeError(`${String(other)} is not a date to compare with`);
+      throw new TypeError(`${inWords(other)} is not a date to compare with`);
     }
     return order(this.year, other.year) || order(this.month, other.month) || order(this.day, other.day);
   }
@@ -136,8 +137,8 @@ export class LocalTime {
     return "value" in read ? timeOf(read.value) : undefined;
   }
 
-  get [Symbol.toStringTag](): string {
-    return tagOf("LocalTime");
+  static {
+    tagged(this, "LocalTime");
   }
 
   equals(other: unknown): boolean {
@@ -146,7 +147,7 @@ export class LocalTime {
 
   compare(other: LocalTime): number {
     if (!ofThisCopy(other, LocalTime, "LocalTime")) {
-      throw new TypeError(`${String(other)} is not a time to compare with`);
+      throw new TypeError(`${inWords(other)} is not a time to compare with`);
     }
     return order(this.hour, other.hour) || order(this.minute, other.minute) || order(this.second, other.second)
       || order(this.nanosecond, other.nanosecond);
@@ -185,8 +186,8 @@ export class LocalDateTime {
     return "value" in read ? dateTimeOf(read.value) : undefined;
   }
 
-  get [Symbol.toStringTag](): string {
-    return tagOf("LocalDateTime");
+  static {
+    tagged(this, "LocalDateTime");
   }
 
   equals(other: unknown): boolean {
@@ -195,7 +196,7 @@ export class LocalDateTime {
 
   compare(other: LocalDateTime): number {
     if (!ofThisCopy(other, LocalDateTime, "LocalDateTime")) {
-      throw new TypeError(`${String(other)} is not a date-time to compare with`);
+      throw new TypeError(`${inWords(other)} is not a date-time to compare with`);
     }
     return this.date.compare(other.date) || this.time.compare(other.time);
   }
@@ -237,8 +238,8 @@ export class OffsetDateTime {
     return "value" in read ? makeOffsetDateTime(dateTimeOf(read.value.dateTime), read.value.offsetSeconds) : undefined;
   }
 
-  get [Symbol.toStringTag](): string {
-    return tagOf("OffsetDateTime");
+  static {
+    tagged(this, "OffsetDateTime");
   }
 
   /** Whether `other` is the same date-time at the same offset. */
@@ -250,7 +251,7 @@ export class OffsetDateTime {
   /** -1, 0 or 1 as the instant this names is before, the same as or after the one `other` names. */
   compare(other: OffsetDateTime): number {
     if (!ofThisCopy(other, OffsetDateTime, "OffsetDateTime")) {
-      throw new TypeError(`${String(other)} is not an offset date-time to compare with`);
+      throw new TypeError(`${inWords(other)} is not an offset date-time to compare with`);
     }
     return order(this.#epochSecond(), other.#epochSecond())
       || order(this.dateTime.time.nanosecond, other.dateTime.time.nanosecond);
@@ -305,8 +306,8 @@ export class Instant {
     return "value" in read ? makeInstant(read.value.epochSecond, read.value.nanosecond) : undefined;
   }
 
-  get [Symbol.toStringTag](): string {
-    return tagOf("Instant");
+  static {
+    tagged(this, "Instant");
   }
 
   equals(other: unknown): boolean {
@@ -315,7 +316,7 @@ export class Instant {
 
   compare(other: Instant): number {
     if (!ofThisCopy(other, Instant, "Instant")) {
-      throw new TypeError(`${String(other)} is not an instant to compare with`);
+      throw new TypeError(`${inWords(other)} is not an instant to compare with`);
     }
     return order(this.epochSecond, other.epochSecond) || order(this.nanosecond, other.nanosecond);
   }
@@ -335,6 +336,13 @@ export class Instant {
 
 /** A temporal value, as the operations that compare them take one. */
 export type Temporal = LocalDate | LocalTime | LocalDateTime | OffsetDateTime | Instant;
+
+/** Whether `value` is one of the five temporal values, of the class itself and not one extending it. */
+export function isTemporal(value: unknown): value is Temporal {
+  return exactlyOf(value, LocalDate, "LocalDate") || exactlyOf(value, LocalTime, "LocalTime")
+    || exactlyOf(value, LocalDateTime, "LocalDateTime") || exactlyOf(value, OffsetDateTime, "OffsetDateTime")
+    || exactlyOf(value, Instant, "Instant");
+}
 
 function dateOf(read: TemporalDate): LocalDate {
   return makeDate(read.year, read.month, read.day);

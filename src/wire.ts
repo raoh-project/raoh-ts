@@ -8,14 +8,15 @@
 // issues. Every number is held as a JsonNumber of the text to write, so none is rounded on the
 // way out.
 
-import { Decimal } from "./decimal.ts";
-import { Float, floatJson } from "./float.ts";
-import { JsonNumber, lexemeOf } from "./input.ts";
-import type { Issue } from "./issue.ts";
-import { Issues } from "./issue.ts";
+import type { Decimal } from "./decimal.ts";
+import { elementAt, entriesOf, nameOf, ownProperties } from "./data.ts";
+import { type Float, floatJson } from "./float.ts";
+import { JsonNumber } from "./input.ts";
+import type { Issue, Issues } from "./issue.ts";
 import { type MessageResolver, Messages } from "./messages.ts";
-import { ValueSet } from "./set.ts";
-import { ofThisCopy } from "./copy.ts";
+import { messageForm } from "./meta.ts";
+import { lexemeText, metaKindOf, setMembers } from "./metadata.ts";
+import type { Temporal } from "./temporal.ts";
 
 /** A JSON value as this library writes one: every number a JsonNumber of its exact text. */
 export type Wire = null | boolean | string | JsonNumber | readonly Wire[] | { readonly [member: string]: Wire };
@@ -52,81 +53,63 @@ export function nestedIssueWire(issue: Issue, resolver: MessageResolver = Messag
     path: issue.path.toString(),
     code: issue.code,
     message: issue.message(resolver),
-    meta: record(issue.meta, resolver, []),
+    meta: named(ownProperties(issue.meta), resolver),
   };
 }
 
 /**
  * A metadata value as its observation. A JavaScript number is an int32 where it is an integer
- * and a float64 otherwise; a value of another class is written as what its `toJSON` gives.
- * JSON holds no value inside itself, so a value that does is refused with a TypeError.
+ * and a float64 otherwise; a temporal value is its text; a set is an array; and a map is an
+ * object, each key named by its message form. Only what an issue's metadata holds is written
+ * (metadata.ts), as an issue admitted it: no copy of one holds itself, and none runs code of the
+ * program's to be written.
+ *
+ * @throws {TypeError} for a value no metadata holds
  */
 export function wire(value: unknown, resolver: MessageResolver = Messages.english): Wire {
-  return written(value, resolver, []);
-}
-
-function written(value: unknown, resolver: MessageResolver, holders: readonly object[]): Wire {
-  switch (typeof value) {
+  switch (metaKindOf(value)) {
+    case undefined:
+      throw new TypeError(`a ${nameOf(value)} is no value an issue's metadata holds, and has no JSON`);
+    case "absent":
+    case "null":
+      return null;
     case "boolean":
     case "string":
-      return value;
+      return value as boolean | string;
     case "bigint":
-      return new JsonNumber(value.toString());
-    case "number":
-      return Number.isInteger(value) && !Object.is(value, -0) ? new JsonNumber(String(value)) : floatJson(value, 64);
-    case "undefined":
-      return null;
+      return new JsonNumber((value as bigint).toString());
+    case "number": {
+      const n = value as number;
+      return Number.isInteger(n) && !Object.is(n, -0) ? new JsonNumber(String(n)) : floatJson(n, 64);
+    }
+    case "float":
+      return floatJson((value as Float).value, (value as Float).width);
+    case "decimal":
+    case "temporal":
+      return (value as Decimal | Temporal).toString();
+    case "lexeme":
+      return new JsonNumber(lexemeText(value as object));
+    case "issues":
+      return (value as Issues).list.map((issue) => nestedIssueWire(issue, resolver) as unknown as Wire);
+    case "list": {
+      const list = value as readonly unknown[];
+      return Array.from({ length: list.length }, (_, i) => wire(elementAt(list, i), resolver));
+    }
+    case "set":
+      return setMembers(value as object).map((member) => wire(member, resolver));
+    case "map":
+      return named(entriesOf(value as ReadonlyMap<unknown, unknown>)
+        .map(([key, each]) => [typeof key === "string" ? key : messageForm(key), each]), resolver);
+    case "record":
+      return named(ownProperties(value as object), resolver);
   }
-  if (value === null || ofThisCopy(value, JsonNumber, "JsonNumber")) {
-    return value;
-  }
-  // A value of the value model is written as its observation writes it, before it is asked whether
-  // the input model reads it as a number: a Decimal is one there too, and its observation is a string.
-  if (ofThisCopy(value, Float, "Float")) {
-    return floatJson(value.value, value.width);
-  }
-  if (ofThisCopy(value, Decimal, "Decimal")) {
-    return value.toString();
-  }
-  // A number the input model reads from an object, which JSON.rawJSON makes, is written as the
-  // number it is, by the one rule that reads its text. Metadata is not input, so what is asked is
-  // only whether the value is such a number, and not whether it is a value of the input model.
-  const lexeme = lexemeOf(value);
-  if (lexeme !== undefined) {
-    return new JsonNumber(lexeme);
-  }
-  if (ofThisCopy(value, Issues, "Issues")) {
-    return value.list.map((issue) => nestedIssueWire(issue, resolver) as unknown as Wire);
-  }
-  if (typeof value !== "object") {
-    throw new TypeError(`a ${typeof value} has no JSON`);
-  }
-  if (holders.includes(value)) {
-    throw new TypeError("a metadata value holds itself, which JSON cannot write");
-  }
-  const inner = [...holders, value];
-  if (Array.isArray(value) || ofThisCopy(value, ValueSet, "ValueSet")) {
-    return [...value].map((item) => written(item, resolver, inner));
-  }
-  if (value instanceof Map) {
-    return record(Object.fromEntries(value), resolver, inner);
-  }
-  const toJSON = (value as { toJSON?: unknown }).toJSON;
-  if (typeof toJSON === "function") {
-    return written(toJSON.call(value), resolver, inner);
-  }
-  return record(value as Record<string, unknown>, resolver, inner);
 }
 
-function record(
-  fields: Readonly<Record<string, unknown>>,
-  resolver: MessageResolver,
-  holders: readonly object[],
-): { [name: string]: Wire } {
+function named(members: readonly (readonly [string, unknown])[], resolver: MessageResolver): { [name: string]: Wire } {
   const out: { [name: string]: Wire } = {};
-  for (const [name, value] of Object.entries(fields)) {
+  for (const [name, value] of members) {
     Object.defineProperty(out, name, {
-      value: written(value, resolver, holders),
+      value: wire(value, resolver),
       enumerable: true,
       writable: true,
       configurable: true,

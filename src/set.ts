@@ -1,7 +1,7 @@
 // A set of values compared as the value model compares them.
 
 import { keyOf, same } from "./meta.ts";
-import { ofThisCopy, tagOf } from "./copy.ts";
+import { ofThisCopy, tagged } from "./copy.ts";
 
 /**
  * A finite set whose members are told apart as the value model tells values apart: +0 and -0 are
@@ -37,8 +37,8 @@ export class ValueSet<E> implements Iterable<E> {
     return new ValueSet(Object.freeze(members), keys);
   }
 
-  get [Symbol.toStringTag](): string {
-    return tagOf("ValueSet");
+  static {
+    tagged(this, "ValueSet");
   }
 
   get size(): number {

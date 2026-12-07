@@ -3,6 +3,7 @@
 import { parse } from "./input.ts";
 import { Issue, Issues, type Result, failed, ok } from "./issue.ts";
 import { INVALID_FORMAT_JSON } from "./messages.ts";
+import { described } from "./metadata.ts";
 import { Path } from "./path.ts";
 
 /** How a decoder reads an input at a path. */
@@ -22,10 +23,11 @@ export abstract class Decoder<T> {
   /**
    * A value this decoder gives, as an issue's metadata holds it. A float decoder's value is held
    * with its width, so that the message writes it as a float of that width; every other value is
-   * held as it is.
+   * held as it is where it is a value of the model, and otherwise by its name, as a function given
+   * to the decoder may have made it anything.
    */
   metaValue(value: T): unknown {
-    return value;
+    return described(value);
   }
 
   /** Reads `input` as the whole of what is being decoded. */

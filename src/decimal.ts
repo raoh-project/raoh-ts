@@ -1,6 +1,7 @@
 // A decimal number that keeps the scale it was written with.
 
-import { tagOf } from "./copy.ts";
+import { tagged } from "./copy.ts";
+import { inWords } from "./data.ts";
 
 const NUMBER = /^([+-]?)([0-9]+)(?:\.([0-9]*))?(?:[eE]([+-]?[0-9]+))?$|^([+-]?)\.([0-9]+)(?:[eE]([+-]?[0-9]+))?$/;
 
@@ -20,7 +21,7 @@ export class Decimal {
 
   constructor(coefficient: bigint, scale: number) {
     if (typeof coefficient !== "bigint") {
-      throw new TypeError(`a decimal's coefficient is a bigint, not ${String(coefficient)}`);
+      throw new TypeError(`a decimal's coefficient is a bigint, not ${inWords(coefficient)}`);
     }
     if (!Number.isInteger(scale) || scale < INT32_MIN || scale > INT32_MAX) {
       throw new RangeError(`a decimal's scale is an int32, not ${scale}`);
@@ -55,8 +56,8 @@ export class Decimal {
     return new Decimal(sign === "-" ? -magnitude : magnitude, scale);
   }
 
-  get [Symbol.toStringTag](): string {
-    return tagOf("Decimal");
+  static {
+    tagged(this, "Decimal");
   }
 
   /** The decimal of an integer, at scale 0. */

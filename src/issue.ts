@@ -3,13 +3,19 @@
 import { type MessageResolver, Messages } from "./messages.ts";
 import { Path } from "./path.ts";
 import { type IssueWire, issueWire } from "./wire.ts";
-import { ofThisCopy, tagOf } from "./copy.ts";
+import { ofThisCopy, tagged } from "./copy.ts";
+import { inWords } from "./data.ts";
+import { admitted } from "./metadata.ts";
 
 /** What an issue is made with, besides its code. */
 export interface IssueInit {
   /** The kind of problem within the code's class; the code itself when not given. */
   readonly messageKey?: string;
-  /** Named values that describe the problem. */
+  /**
+   * Named values that describe the problem: values of the value model, and lists, sets, maps and
+   * records of them, which the issue holds a fixed copy of. Anything else, a value that holds
+   * itself, and a property that is a getter are refused with a TypeError.
+   */
   readonly meta?: Readonly<Record<string, unknown>>;
   /** A sentence of the issue's own, which every catalogue leaves as it is. */
   readonly message?: string;
@@ -36,12 +42,12 @@ export class Issue {
   constructor(code: string, init: IssueInit = {}) {
     for (const [name, text] of [["code", code], ["messageKey", init.messageKey ?? code], ["message", init.message ?? ""]]) {
       if (typeof text !== "string") {
-        throw new TypeError(`an issue's ${name} is a string, not ${String(text)}`);
+        throw new TypeError(`an issue's ${name} is a string, not ${inWords(text)}`);
       }
     }
     this.code = code;
     this.messageKey = init.messageKey ?? code;
-    this.meta = frozen({ ...init.meta }) as Readonly<Record<string, unknown>>;
+    this.meta = admitted(init.meta ?? {});
     this.givenMessage = init.message;
     this.path = init.path === undefined
       ? Path.ROOT
@@ -52,8 +58,8 @@ export class Issue {
     Object.freeze(this);
   }
 
-  get [Symbol.toStringTag](): string {
-    return tagOf("Issue");
+  static {
+    tagged(this, "Issue");
   }
 
   /** The sentence for the issue: the one it was given, or the one `resolver` writes. */
@@ -100,14 +106,14 @@ export class Issues implements Iterable<Issue> {
     }
     for (const issue of issues) {
       if (!ofThisCopy(issue, Issue, "Issue")) {
-        throw new TypeError(`${String(issue)} is not an issue`);
+        throw new TypeError(`${inWords(issue)} is not an issue`);
       }
     }
     this.#list = Object.freeze([...issues]);
   }
 
-  get [Symbol.toStringTag](): string {
-    return tagOf("Issues");
+  static {
+    tagged(this, "Issues");
   }
 
   get length(): number {
@@ -186,26 +192,4 @@ export function failed(issues: Issues | Issue | readonly Issue[]): Failed {
     return { issues };
   }
   return { issues: new Issues(ofThisCopy(issues, Issue, "Issue") ? [issues] : (issues as readonly Issue[])) };
-}
-
-/**
- * `value` with every array and plain object in it copied and frozen: what an issue's metadata holds
- * is fixed with the issue, and what the caller handed over is left as it was. A value of a class is
- * kept as it is, as it keeps itself. An array or a plain object that holds itself is refused with a
- * TypeError: no copy of it is finite, and no message or JSON writes it.
- */
-function frozen(value: unknown, holders: readonly object[] = []): unknown {
-  const isPlain = typeof value === "object" && value !== null && Object.getPrototypeOf(value) === Object.prototype;
-  if (!Array.isArray(value) && !isPlain) {
-    return value;
-  }
-  const held = value as object;
-  if (holders.includes(held)) {
-    throw new TypeError("an issue's metadata holds itself");
-  }
-  const inner = [...holders, held];
-  if (Array.isArray(held)) {
-    return Object.freeze(held.map((each) => frozen(each, inner)));
-  }
-  return Object.freeze(Object.fromEntries(Object.entries(held).map(([name, each]) => [name, frozen(each, inner)])));
 }

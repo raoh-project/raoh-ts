@@ -1,7 +1,8 @@
 // IEEE 754 binary32 and binary64 values as the Raoh Specification reads and writes them.
 
 import { JsonNumber } from "./input.ts";
-import { tagOf } from "./copy.ts";
+import { tagged } from "./copy.ts";
+import { nameOf } from "./data.ts";
 
 /** The width of a float: binary32 or binary64. */
 export type Width = 32 | 64;
@@ -30,10 +31,10 @@ export class Float {
 
   constructor(value: number, width: Width) {
     if (typeof value !== "number") {
-      throw new TypeError(`a float's value is a number, not ${String(value)}`);
+      throw new TypeError(`a float's value is a number, not a ${nameOf(value)}`);
     }
     if (width !== 32 && width !== 64) {
-      throw new RangeError(`a float is 32 or 64 bits wide, not ${String(width)}`);
+      throw new RangeError(`a float is 32 or 64 bits wide, not ${typeof width === "number" ? width : `a ${nameOf(width)}`}`);
     }
     this.value = width === 32 ? Math.fround(value) : value;
     this.width = width;
@@ -41,8 +42,8 @@ export class Float {
     Object.freeze(this);
   }
 
-  get [Symbol.toStringTag](): string {
-    return tagOf("Float");
+  static {
+    tagged(this, "Float");
   }
 
   valueOf(): number {
