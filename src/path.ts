@@ -11,6 +11,14 @@ import { inWords } from "./data.ts";
  */
 export type Segment = string;
 
+/** Reads how deep a `Path` is; the class hands it over in its static block. */
+let depthIn: (path: Path) => number;
+
+/** How many segments `path`, a path this library made, has. */
+export function depthOf(path: Path): number {
+  return depthIn(path);
+}
+
 /**
  * A path into the input, kept as its segments and written as a JSON Pointer only when it is
  * reported, so that a segment is escaped exactly once. A path holds what its pointer writes and
@@ -25,17 +33,21 @@ export class Path {
 
   readonly #parent: Path | undefined;
   readonly #segment: Segment | undefined;
+  /** How many segments the path has: how deep in the input what it points at is. */
+  readonly #depth: number;
 
   /** Takes a parent this library made and a segment {@link child} checked. */
   private constructor(given: typeof token, parent: Path | undefined, segment: Segment | undefined) {
     privately(given, "Path", "Path.of, Path.parse or child");
     this.#parent = parent;
     this.#segment = segment;
+    this.#depth = parent === undefined ? 0 : parent.#depth + 1;
     madeHere(this, Path);
   }
 
   static {
     tagged(this, "Path");
+    depthIn = (path) => path.#depth;
   }
 
   /** The path of the given segments, from the root; an index is its decimal text. */

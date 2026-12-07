@@ -333,8 +333,11 @@ function write(value: unknown, out: string[], depth: number): void {
   }
 }
 
-/** How deep arrays and objects may nest before the text is refused rather than the stack overflowing. */
-const DEPTH = 1000;
+/**
+ * How deep arrays and objects may nest before the text is refused rather than the stack
+ * overflowing; a `lazy` decoder reads no deeper.
+ */
+export const DEPTH = 1000;
 
 class Reader {
   readonly text: string;

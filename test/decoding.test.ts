@@ -7,8 +7,12 @@ import { extname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { test } from "node:test";
 import {
+  Chain,
   Decimal,
+  type Decoder,
+  Field,
   Float,
+  INVALID_FORMAT_DEPTH,
   Instant,
   LocalDate,
   LocalDateTime,
@@ -17,6 +21,7 @@ import {
   Issue,
   Issues,
   JsonNumber,
+  type ListDecoder,
   Messages,
   Path,
   ValueSet,
@@ -27,6 +32,7 @@ import {
   enumOf,
   float,
   issueWire,
+  lazy,
   oneOf,
   failed,
   field,
@@ -667,4 +673,72 @@ test("refuses, when it is made, a value its type does not hold", () => {
   assert.throws(() => new JsonNumber("1."), SyntaxError);
   assert.throws(() => new Issue(1 as never), TypeError);
   assert.throws(() => new Issues([{ code: "required" } as never]), TypeError);
+});
+
+/** `levels` arrays, each holding the next, around an empty one. */
+function arrays(levels: number): unknown {
+  let value: unknown = [];
+  for (let i = 0; i < levels; i += 1) {
+    value = [value];
+  }
+  return value;
+}
+
+test("reads through lazy a value nested as deep as parse reads, and gives an issue below that rather than overflow", () => {
+  const tree: ListDecoder<unknown> = list(lazy(() => tree));
+  // The deepest array parse reads is 999 segments down; a value handed over may be one level deeper.
+  assert.equal(tree.decode(arrays(1000)).issues, undefined);
+  const past = tree.decode(arrays(5000)).issues?.list;
+  assert.equal(past?.length, 1);
+  assert.equal(past?.[0]?.messageKey, INVALID_FORMAT_DEPTH);
+  assert.equal(past?.[0]?.path.segments().length, 1001);
+  assert.equal(past?.[0]?.message(), "nested more than 1000 levels deep");
+
+  // Every decoder a level passes through costs the stack one call, and an issue made at the bottom
+  // has the room it needs there.
+  const any: Decoder<unknown> = oneOf(
+    int(),
+    list(lazy(() => any)).minSize(0).map((v) => v),
+    object(field("a", lazy(() => any))).nullable(),
+  );
+  let mixed: unknown = 1;
+  for (let i = 0; i < 1000; i += 1) {
+    mixed = i % 2 === 0 ? [mixed] : { a: mixed };
+  }
+  assert.equal(any.decode(mixed).issues, undefined);
+  let failing: unknown = "x";
+  for (let i = 0; i < 1000; i += 1) {
+    failing = [failing];
+  }
+  assert.equal(tree.decode(failing).issues?.list[0]?.path.segments().length, 1000);
+
+  // What an issue says of a value is said as deep as decoding reads, and each shared part once.
+  const deep = tree.contains(arrays(5000) as unknown[]).decode([]).issues?.list[0];
+  assert.equal(deep?.code, "missing_element");
+  let shared: unknown = [];
+  for (let i = 0; i < 40; i += 1) {
+    shared = [shared, shared];
+  }
+  assert.equal(tree.contains(shared as unknown[]).decode([]).issues?.list[0]?.code, "missing_element");
+
+  // A lazy decoder that reads its input again where it is, reading nothing below it, never ends.
+  const loop: Decoder<unknown> = oneOf(int(), lazy(() => loop));
+  assert.throws(() => loop.decode("x"), { name: "TypeError", message: /within itself/ });
+  assert.equal(lazy(() => lazy(() => int())).decode(1).issues, undefined);
+  assert.throws(() => lazy(1 as never), TypeError);
+});
+
+test("calls a decoder's own decodeAt and a field's own readAt where its class has one", () => {
+  class Shouting extends Chain<string> {
+    override decodeAt(): ReturnType<Decoder<string>["decodeAt"]> {
+      return ok("X");
+    }
+  }
+  class Fixed extends Field<number> {
+    override readAt(): ReturnType<Field<number>["readAt"]> {
+      return ok(7);
+    }
+  }
+  assert.deepEqual(list(new Shouting(() => ok("a"))).nullable().decode(["a"]).value, ["X"]);
+  assert.deepEqual(object(new Fixed("n", () => ok(0))).decode({}).value, [7]);
 });

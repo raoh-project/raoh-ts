@@ -2,9 +2,9 @@
 // between decoders.
 
 import { elements as arrayElements, message as givenMessage, option, text, texts } from "./arguments.ts";
-import { Chain, Decoder, type MetaReading, type Run, decoder, metaWithin } from "./decoder.ts";
+import { Chain, Decoder, type MetaReading, type Run, decoder, metaWithin, newReading, readerOf, saidWithin } from "./decoder.ts";
 import { elementsOf, isObject, kindOf, memberOf, membersOf } from "./input.ts";
-import { Issue, Issues, type Result, failed, ok } from "./issue.ts";
+import { type Failed, Issue, Issues, type Result, failed, ok } from "./issue.ts";
 import { GETTER, elementAt, hasHole, ownProperties } from "./data.ts";
 import { type Comparand, Comparison, comparand, compareCodePoints, includesSame, keyOf } from "./meta.ts";
 import { described, describedMeta } from "./metadata.ts";
@@ -67,7 +67,7 @@ export class ListDecoder<E> extends Chain<E[]> {
    * is, for the issue to name.
    */
   metaValue(value: E[]): unknown {
-    return this[metaWithin](value, new Map());
+    return this[metaWithin](value, newReading());
   }
 
   [metaWithin](value: E[], reading: MetaReading): unknown {
@@ -78,27 +78,32 @@ export class ListDecoder<E> extends Chain<E[]> {
     if (!Array.isArray(value) || hasHole(value)) {
       return value;
     }
-    // A decoder holds the decoders made before it, so none is within itself: a list that holds
-    // itself is said only as deep as the decoders go, and is named where an element decoder that
-    // holds no other says it.
-    let byDecoder = reading.get(value);
+    // What is said of a list depends on the list, the decoder and how many lazy decoders deep it
+    // is, below which a lazy decoder gives a value as it is; a list that holds itself is said as
+    // deep as that, and is named there.
+    let byDecoder = reading.said.get(value);
     if (byDecoder === undefined) {
       byDecoder = new Map();
-      reading.set(value, byDecoder);
+      reading.said.set(value, byDecoder);
     }
-    if (byDecoder.has(this)) {
-      return byDecoder.get(this);
+    let byDepth = byDecoder.get(this);
+    if (byDepth === undefined) {
+      byDepth = new Map();
+      byDecoder.set(this, byDepth);
+    }
+    if (byDepth.has(reading.depth)) {
+      return byDepth.get(reading.depth);
     }
     const said: unknown[] = [];
     for (let i = 0; i < value.length; i += 1) {
       const element = elementAt(value, i);
       if (element === GETTER) {
-        byDecoder.set(this, value);
+        byDepth.set(reading.depth, value);
         return value;
       }
-      said.push(this.#element[metaWithin](element as E, reading));
+      said.push(saidWithin(this.#element, element as E, reading));
     }
-    byDecoder.set(this, said);
+    byDepth.set(reading.depth, said);
     return said;
   }
 
@@ -235,12 +240,19 @@ function duplicatesIn<E>(list: readonly E[]): E[] {
 
 /** A decoder of a JSON array, each element read with `element` at the path of its index. */
 export function list<E>(element: Decoder<E>): ListDecoder<E> {
+  const reads = readerOf(element);
   return new ListDecoder((input, path) => {
     const wrong = present(input, path, "array", "array");
     if (wrong !== undefined) {
       return failed(wrong);
     }
-    return gathered(elementsOf(input as unknown[]).map((item, i) => element.decodeAt(item, path.child(i))));
+    // A loop rather than `map`, so a list within a list costs the stack no frame of `map`'s.
+    const items = elementsOf(input as unknown[]);
+    const results: Result<E>[] = [];
+    for (let i = 0; i < items.length; i += 1) {
+      results.push(reads(items[i], path.child(i)));
+    }
+    return gathered(results);
   }, element);
 }
 
@@ -282,16 +294,24 @@ export class DictDecoder<E> extends Chain<Map<string, E>> {
 
 /** A decoder of a JSON object, each member's value read with `value` at the path of its name, in a `Map` in member order. */
 export function dict<E>(value: Decoder<E>): DictDecoder<E> {
+  const reads = readerOf(value);
   return new DictDecoder((input, path) => {
     const wrong = present(input, path, "object", "object");
     if (wrong !== undefined) {
       return failed(wrong);
     }
     const members = membersOf(input as object);
-    const read = gathered(members.map(([name, member]) => value.decodeAt(member, path.child(name))));
+    const results: Result<E>[] = [];
+    for (const [name, member] of members) {
+      results.push(reads(member, path.child(name)));
+    }
+    const read = gathered(results);
     return read.issues === undefined ? ok(new Map(members.map(([name], i) => [name, read.value[i] as E]))) : read;
   });
 }
+
+/** Reads how a field reads; the class hands it over in its static block. */
+let runOfField: <T>(field: Field<T>) => Run<T>;
 
 /** A field of an object decoder: what it reads of the object, and the member it names, if one. */
 export class Field<T> {
@@ -306,10 +326,19 @@ export class Field<T> {
     Object.freeze(this);
   }
 
+  static {
+    runOfField = (field) => field.#run;
+  }
+
   /** Reads the field of `input`, which is the object at `path`. */
   readAt(input: unknown, path: Path): Result<T> {
     return this.#run(input, path);
   }
+}
+
+/** How `field` reads, as {@link readerOf} gives how a decoder reads. */
+function readerOfField<T>(field: Field<T>): Run<T> {
+  return field instanceof Field && field.readAt === Field.prototype.readAt ? runOfField(field) : field.readAt.bind(field);
 }
 
 /**
@@ -318,20 +347,22 @@ export class Field<T> {
  * at the member's path.
  */
 export function field<T>(name: string, decoder: Decoder<T>): Field<T> {
+  const reads = readerOf(decoder);
   return new Field(name, (input, path) => {
     const at = path.child(name);
     if (!isObject(input)) {
       return failed(typeMismatch("object", input).under(at));
     }
-    return decoder.decodeAt(memberOf(input, name), at);
+    return reads(memberOf(input, name), at);
   });
 }
 
 /** An optional field: `undefined` where the member is absent or the input is not an object, and otherwise the member read with `decoder`. */
 export function optionalField<T>(name: string, decoder: Decoder<T>): Field<T | undefined> {
+  const reads = readerOf(decoder);
   return new Field(name, (input, path) => {
     const member = isObject(input) ? memberOf(input, name) : undefined;
-    return member === undefined ? ok(undefined) : decoder.decodeAt(member, path.child(name));
+    return member === undefined ? ok(undefined) : reads(member, path.child(name));
   });
 }
 
@@ -357,6 +388,7 @@ export function presentWith<T>(value: T): Presence<T> {
  * object, null where the member is JSON null, and otherwise the member read with `decoder`.
  */
 export function optionalNullableField<T>(name: string, decoder: Decoder<T>): Field<Presence<T>> {
+  const reads = readerOf(decoder);
   return new Field(name, (input, path) => {
     const member = isObject(input) ? memberOf(input, name) : undefined;
     if (member === undefined) {
@@ -365,14 +397,14 @@ export function optionalNullableField<T>(name: string, decoder: Decoder<T>): Fie
     if (member === null) {
       return ok(NULL);
     }
-    const read = decoder.decodeAt(member, path.child(name));
+    const read = reads(member, path.child(name));
     return read.issues === undefined ? ok(presentWith(read.value)) : read;
   });
 }
 
 /** A field that reads the whole input with `decoder`, not a member of it. */
 export function flat<T>(decoder: Decoder<T>): Field<T> {
-  return new Field(undefined, (input, path) => decoder.decodeAt(input, path));
+  return new Field(undefined, readerOf(decoder));
 }
 
 type Values<F extends readonly Field<unknown>[]> = { -readonly [K in keyof F]: F[K] extends Field<infer T> ? T : never };
@@ -385,8 +417,16 @@ export class ObjectDecoder<T extends readonly unknown[]> extends Chain<T> {
   readonly #fields: readonly Field<unknown>[];
 
   constructor(fields: readonly Field<unknown>[]) {
-    super((input, path) => gathered(fields.map((f) => f.readAt(input, path))) as Result<T>);
-    this.#fields = fields;
+    const given = arrayElements(fields, "the fields") as Field<unknown>[];
+    const reads = given.map(readerOfField);
+    super((input, path) => {
+      const results: Result<unknown>[] = [];
+      for (const read of reads) {
+        results.push(read(input, path));
+      }
+      return gathered(results) as Result<T>;
+    });
+    this.#fields = given;
   }
 
   /**
@@ -418,8 +458,9 @@ export function object<const F extends readonly Field<unknown>[]>(...fields: F):
  */
 export function strict<T>(inner: Decoder<T>, known: readonly string[]): Decoder<T> {
   const knownNames = new Set(texts(known, "a known field"));
+  const reads = readerOf(inner);
   return decoder((input, path) => {
-    const read = inner.decodeAt(input, path);
+    const read = reads(input, path);
     if (!isObject(input)) {
       return read;
     }
@@ -487,8 +528,9 @@ export function literal<const L extends string>(expected: L, options: ReadWith =
 function chained<T>(options: ReadWith, f: (value: string) => Result<T>): Decoder<T> {
   const first = (option(options, "string", "the options") ?? string()) as Decoder<string>;
   const message = givenMessage(option(options, "message", "the options"));
+  const reads = readerOf(first);
   return decoder((input, path) => {
-    const read = first.decodeAt(input, path);
+    const read = reads(input, path);
     if (read.issues !== undefined) {
       return read;
     }
@@ -513,7 +555,8 @@ type VariantValue<V extends Variants> = { [K in keyof V]: V[K] extends Decoder<i
  * they were given in afterwards changes neither which tags there are nor what an issue lists.
  */
 class Choices {
-  readonly #byTag = new Map<string, Decoder<unknown>>();
+  /** How each variant reads, by its tag. */
+  readonly #byTag = new Map<string, Run<unknown>>();
   readonly #notAllowed: Issue;
 
   /**
@@ -525,13 +568,13 @@ class Choices {
       if (variant === GETTER) {
         throw new TypeError(`the variant ${JSON.stringify(tag)} is a getter, which is code and no decoder`);
       }
-      this.#byTag.set(text(tag, "a variant name"), variant as Decoder<unknown>);
+      this.#byTag.set(text(tag, "a variant name"), readerOf(variant as Decoder<unknown>));
     }
     this.#notAllowed = new Issue("not_allowed", { meta: { allowed: [...this.#byTag.keys()].sort(compareCodePoints) } });
   }
 
-  /** The variant `tag` names, if one does. */
-  variantFor(tag: string): Decoder<unknown> | undefined {
+  /** How the variant `tag` names reads, if one does. */
+  variantFor(tag: string): Run<unknown> | undefined {
     return this.#byTag.get(tag);
   }
 
@@ -548,17 +591,17 @@ class Choices {
  */
 export function discriminate<const V extends Variants>(fieldName: string, variants: V): Decoder<VariantValue<V>> {
   const choices = new Choices(variants);
-  const tag = field(fieldName, string());
+  const tag = readerOfField(field(fieldName, string()));
   return decoder((input, path) => {
-    const read = tag.readAt(input, path);
+    const read = tag(input, path);
     if (read.issues !== undefined) {
-      return read;
+      return read as Failed;
     }
-    const variant = choices.variantFor(read.value);
+    const variant = choices.variantFor(read.value as string);
     if (variant === undefined) {
       return failed(choices.notAllowed.under(path.child(fieldName)));
     }
-    return variant.decodeAt(input, path) as Result<VariantValue<V>>;
+    return variant(input, path) as Result<VariantValue<V>>;
   });
 }
 
@@ -573,8 +616,9 @@ export function discriminateBy<const V extends Variants>(
 ): Decoder<VariantValue<V>> {
   text(fieldName, "the tag field");
   const choices = new Choices(variants);
+  const tagged = readerOf(tag);
   return decoder((input, path) => {
-    const read = tag.decodeAt(input, path);
+    const read = tagged(input, path);
     if (read.issues !== undefined) {
       return read;
     }
@@ -582,7 +626,7 @@ export function discriminateBy<const V extends Variants>(
     if (variant === undefined) {
       return failed(choices.notAllowed.under(path.child(fieldName)));
     }
-    return variant.decodeAt(input, path) as Result<VariantValue<V>>;
+    return variant(input, path) as Result<VariantValue<V>>;
   });
 }
 
@@ -596,10 +640,11 @@ export function oneOf<const D extends readonly Decoder<unknown>[]>(...candidates
   if (candidates.length === 0) {
     throw new RangeError("oneOf takes at least one decoder");
   }
+  const reads = candidates.map(readerOf);
   return decoder((input, path) => {
     const failures: { candidate: number; issues: Issues }[] = [];
-    for (const [index, candidate] of candidates.entries()) {
-      const read = candidate.decodeAt(input, path);
+    for (let index = 0; index < reads.length; index += 1) {
+      const read = (reads[index] as Run<unknown>)(input, path);
       if (read.issues === undefined) {
         return read as Result<Candidate<D[number]>>;
       }

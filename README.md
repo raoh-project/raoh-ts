@@ -249,6 +249,27 @@ union of the variants'. `oneOf(a, b)` gives the first candidate that succeeds. `
 `literal`, `list`, `dict`, `optionalField`, `optionalNullableField`, `flat`, `nullable`,
 `withDefault` and `recover` are as the specification describes them.
 
+A decoder that holds itself, for an input that nests without a fixed depth, is made with `lazy`,
+which asks for the decoder it reads with the first time it is used:
+
+```ts
+type Category = [string, Category[]];
+const category: Decoder<Category> = object(field("name", string()), field("children", list(lazy(() => category))));
+```
+
+Such a decoder reads the input one call within another, so `lazy` bounds how deep it reads as
+`parse` bounds the text it reads: a value it reaches more than 1000 levels down gives
+`invalid_format` there, under the message key `invalid_format.depth` (`INVALID_FORMAT_DEPTH`), and
+says no more of it, so the stack does not overflow. Each of this library's decoders a level of the
+input passes through costs the stack one call, a decoder of a class of the program's that defines
+its own `decodeAt` two. With Node's default stack, a decoder made of a few of them a level reads
+1000 levels before it is compiled and leaves room for over a thousand calls of its caller's. A
+recursion written without `lazy`, as a function given to `decoder` that calls the decoder again,
+has no such bound. A lazy decoder that reads its input again at the same place within itself,
+reading nothing below it, would never end, and is refused with a `TypeError` where it does. What
+an issue says of a value, as `contains` says the element it is to find, is said through a lazy
+decoder as deep as decoding reads, and below that the value is named.
+
 ## Input
 
 A decoder reads the input model of the specification: what a JSON text denotes, with every number
