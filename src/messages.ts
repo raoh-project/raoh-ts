@@ -1,6 +1,6 @@
 // Writing an issue's message in a person's language.
 
-import { text } from "./arguments.ts";
+import { members, string, text } from "./arguments.ts";
 import { privately, token } from "./copy.ts";
 import { inWords } from "./data.ts";
 import { CATALOG } from "./catalog.ts";
@@ -78,7 +78,7 @@ export class Messages implements MessageResolver {
    */
   static fromProperties(text: string): Messages {
     const templates = new Map<string, string>();
-    for (const [key, template] of loadProperties(text)) {
+    for (const [key, template] of loadProperties(string(text, "a properties text"))) {
       templates.set(key.startsWith("raoh.") ? key.slice("raoh.".length) : key, template);
     }
     return new Messages(token, templates, undefined);
@@ -89,7 +89,7 @@ export class Messages implements MessageResolver {
    * English for any other language.
    */
   static forLocale(locale: string): Messages {
-    const language = locale.split(/[-_]/)[0]?.toLowerCase();
+    const language = string(locale, "a locale").split(/[-_]/)[0]?.toLowerCase();
     return language === "ja" ? Messages.japanese : Messages.english;
   }
 
@@ -114,7 +114,11 @@ export class Messages implements MessageResolver {
 
   /** A layer of `overrides`, keyed by message key or code, over this catalogue. */
   withOverrides(overrides: Readonly<Record<string, string>>): Messages {
-    return new Messages(token, new Map(Object.entries(overrides)), this);
+    const templates = new Map<string, string>();
+    for (const [key, template] of members(overrides, "the overrides")) {
+      templates.set(text(key, "a message key"), text(template, `the template of ${key}`));
+    }
+    return new Messages(token, templates, this);
   }
 
   /** The template the most specific layer holding `key` has, if one does. */

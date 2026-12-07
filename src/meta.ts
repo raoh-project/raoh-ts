@@ -83,9 +83,9 @@ export class Comparison {
   /** The height of each list, set, map and record read: `OUTSIDE` for one outside the model. */
   readonly #heights = new Map<object, number>();
   /**
-   * Whether each pair of lists, sets, maps and records of the model compared is the same, whichever
-   * the answer: a value held in many places is compared with another once, however many times the
-   * question is asked again.
+   * Whether each pair of lists, sets, maps and records of the model compared within the question
+   * {@link same} is answering is the same, whichever the answer: a value held in many places is
+   * compared with another once within it, however many times the question reaches the pair.
    */
   readonly #compared = new Map<object, Map<object, boolean>>();
   /** The members of each set compared, each counted once. */
@@ -93,7 +93,20 @@ export class Comparison {
   /** What {@link comparand} made of each value. */
   readonly #comparands = new Map<object, unknown>();
 
+  /**
+   * Whether the two are the same value, as {@link same} says. What it found of pairs is kept for
+   * this question alone, which is where it is asked again: a run that compares many values with
+   * one another keeps no answer for each pair of them.
+   */
   same(a: unknown, b: unknown): boolean {
+    try {
+      return this.#same(a, b);
+    } finally {
+      this.#compared.clear();
+    }
+  }
+
+  #same(a: unknown, b: unknown): boolean {
     if (Object.is(a, b)) {
       return true;
     }
@@ -177,20 +190,20 @@ export class Comparison {
         const y = b as readonly unknown[];
         found = x.length === y.length;
         for (let i = 0; found && i < x.length; i += 1) {
-          found = this.same(elementAt(x, i), elementAt(y, i));
+          found = this.#same(elementAt(x, i), elementAt(y, i));
         }
         break;
       }
       case "set": {
         const x = this.#distinct(a);
         const y = this.#distinct(b);
-        found = x.length === y.length && x.every((member) => y.some((each) => this.same(member, each)));
+        found = x.length === y.length && x.every((member) => y.some((each) => this.#same(member, each)));
         break;
       }
       default: {
         const x = [...eachMember(a, kind as "map" | "record")];
         const y = new Map(eachMember(b, other as "map" | "record"));
-        found = x.length === y.size && x.every(([name, value]) => y.has(name) && this.same(value, y.get(name)));
+        found = x.length === y.size && x.every(([name, value]) => y.has(name) && this.#same(value, y.get(name)));
       }
     }
     this.#remember(a, b, found);
@@ -215,7 +228,7 @@ export class Comparison {
     }
     const out: unknown[] = [];
     for (const member of setMembers(set)) {
-      if (!out.some((each) => this.same(each, member))) {
+      if (!out.some((each) => this.#same(each, member))) {
         out.push(member);
       }
     }

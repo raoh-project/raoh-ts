@@ -1,11 +1,11 @@
 // The decoders that build structure: lists, maps, objects and their fields, and the choices
 // between decoders.
 
-import { message as givenMessage, text, texts } from "./arguments.ts";
-import { Chain, Decoder, type Run, decoder } from "./decoder.ts";
+import { elements as arrayElements, message as givenMessage, option, text, texts } from "./arguments.ts";
+import { Chain, Decoder, type MetaReading, type Run, decoder, metaWithin } from "./decoder.ts";
 import { elementsOf, isObject, kindOf, memberOf, membersOf } from "./input.ts";
 import { Issue, Issues, type Result, failed, ok } from "./issue.ts";
-import { GETTER, elementAt, ownProperties } from "./data.ts";
+import { GETTER, elementAt, hasHole, ownProperties } from "./data.ts";
 import { type Comparand, Comparison, comparand, compareCodePoints, includesSame, keyOf } from "./meta.ts";
 import { described, describedMeta } from "./metadata.ts";
 import type { Path } from "./path.ts";
@@ -40,13 +40,13 @@ function gathered<T>(results: readonly Result<T>[]): Result<T[]> {
   return issues.length > 0 ? failed(issues) : ok(values);
 }
 
-/** A decoder of lists, with the operations on lists. */
 /** An element a list decoder is to find: what it compares with, and what its issue says. */
 interface Required {
   readonly compared: Comparand;
   readonly expected: unknown;
 }
 
+/** A decoder of lists, with the operations on lists. */
 export class ListDecoder<E> extends Chain<E[]> {
   readonly #element: Decoder<E>;
 
@@ -59,8 +59,47 @@ export class ListDecoder<E> extends Chain<E[]> {
     return new ListDecoder(run, this.#element) as this;
   }
 
+  /**
+   * A list of what the element decoder says of each element, each element read as the list holds
+   * it, so that nothing of the program's runs. A list held in many places is said once, as is each
+   * part of it, so a value that shares its parts is said in time that grows with its parts. Where
+   * `value` is no list of the model, a list with a hole or a getter, or no array, it is given as it
+   * is, for the issue to name.
+   */
   metaValue(value: E[]): unknown {
-    return value.map((element) => this.#element.metaValue(element));
+    return this[metaWithin](value, new Map());
+  }
+
+  [metaWithin](value: E[], reading: MetaReading): unknown {
+    // A class that extends this one and says its values its own way is asked as it says them.
+    if (this.metaValue !== ListDecoder.prototype.metaValue) {
+      return this.metaValue(value);
+    }
+    if (!Array.isArray(value) || hasHole(value)) {
+      return value;
+    }
+    // A decoder holds the decoders made before it, so none is within itself: a list that holds
+    // itself is said only as deep as the decoders go, and is named where an element decoder that
+    // holds no other says it.
+    let byDecoder = reading.get(value);
+    if (byDecoder === undefined) {
+      byDecoder = new Map();
+      reading.set(value, byDecoder);
+    }
+    if (byDecoder.has(this)) {
+      return byDecoder.get(this);
+    }
+    const said: unknown[] = [];
+    for (let i = 0; i < value.length; i += 1) {
+      const element = elementAt(value, i);
+      if (element === GETTER) {
+        byDecoder.set(this, value);
+        return value;
+      }
+      said.push(this.#element[metaWithin](element as E, reading));
+    }
+    byDecoder.set(this, said);
+    return said;
   }
 
   /** Gives `too_small.nonempty` where there is no element. */
@@ -129,10 +168,9 @@ export class ListDecoder<E> extends Chain<E[]> {
    * decoder is made, as {@link contains} fixes its one.
    */
   containsAll(elements: readonly E[], message?: string): this {
-    const required: Required[] = [];
-    for (let i = 0; i < elements.length; i += 1) {
-      required.push(this.#required(elementAt(elements, i), `the element containsAll requires at ${i}`));
-    }
+    const required = arrayElements(elements, "the elements containsAll requires").map((element, i) =>
+      this.#required(element, `the element containsAll requires at ${i}`),
+    );
     if (required.length === 0) {
       throw new RangeError("containsAll takes at least one element");
     }
@@ -426,7 +464,7 @@ export function enumOf<const S extends readonly string[]>(symbols: S, options: R
     byFolded.set(folded, symbol);
   }
   const allowed = [...byFolded.keys()].sort(compareCodePoints);
-  return chained(options.string ?? string(), options.message, (s) => {
+  return chained(options, (s) => {
     const symbol = byFolded.get(asciiLower(s));
     return symbol === undefined
       ? failed(new Issue("invalid_format", { messageKey: "invalid_format.enum", meta: { allowed } }))
@@ -437,7 +475,7 @@ export function enumOf<const S extends readonly string[]>(symbols: S, options: R
 /** A decoder of the string `expected`, read with `options.string`; anything else gives `invalid_format.literal`. */
 export function literal<const L extends string>(expected: L, options: ReadWith = {}): Decoder<L> {
   text(expected, "the literal");
-  return chained(options.string ?? string(), options.message, (s) =>
+  return chained(options, (s) =>
     s === expected
       ? ok(expected)
       : failed(new Issue("invalid_format", { messageKey: "invalid_format.literal", meta: { expected } })),
@@ -445,8 +483,10 @@ export function literal<const L extends string>(expected: L, options: ReadWith =
 }
 
 /** `first`, then `f` of its value, the issues `f` gives at the decoder's path with `message` as their sentence where one is given. */
-function chained<S, T>(first: Decoder<S>, given: string | undefined, f: (value: S) => Result<T>): Decoder<T> {
-  const message = givenMessage(given);
+/** A decoder of what `f` makes of the string `options.string` reads, its issues given `options.message`. */
+function chained<T>(options: ReadWith, f: (value: string) => Result<T>): Decoder<T> {
+  const first = (option(options, "string", "the options") ?? string()) as Decoder<string>;
+  const message = givenMessage(option(options, "message", "the options"));
   return decoder((input, path) => {
     const read = first.decodeAt(input, path);
     if (read.issues !== undefined) {

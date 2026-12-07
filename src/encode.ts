@@ -1,6 +1,7 @@
 // Encoders: writing a value as JSON.
 
-import { text } from "./arguments.ts";
+import { option, text } from "./arguments.ts";
+import { inWords } from "./data.ts";
 
 /** A value JSON can carry. */
 export type Json = null | boolean | number | string | readonly Json[] | { readonly [member: string]: Json };
@@ -56,12 +57,16 @@ export function object<T>(...properties: readonly Property<T>[]): Encoder<T> {
   const fixed: (readonly [string, (value: T) => Json])[] = [];
   const names = new Set<string>();
   for (const p of properties) {
-    const name = text(p.name, "a property name");
+    const name = text(option(p, "name", "a property"), "a property name");
     if (names.has(name)) {
       throw new RangeError(`two properties write the member ${JSON.stringify(name)}`);
     }
     names.add(name);
-    fixed.push([name, p.write.bind(p)]);
+    const write = option(p, "write", "a property");
+    if (typeof write !== "function") {
+      throw new TypeError(`the property ${name} writes with a function, not ${inWords(write)}`);
+    }
+    fixed.push([name, (value: T) => (write as (this: Property<T>, value: T) => Json).call(p, value)]);
   }
   return {
     encode: (value) => {

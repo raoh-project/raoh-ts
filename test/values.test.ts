@@ -11,6 +11,7 @@ import {
   Issue,
   Issues,
   JsonNumber,
+  ListDecoder,
   LocalDate,
   Messages,
   Path,
@@ -19,15 +20,21 @@ import {
   decoder,
   discriminate,
   encode,
+  enumOf,
   failed,
   field,
+  float,
   int,
   list,
+  literal,
+  long,
   messageForm,
+  object,
   ok,
   oneOf,
   type Result,
   same,
+  strict,
   string,
 } from "../src/index.ts";
 
@@ -513,6 +520,13 @@ test("compares a fixed value as the value it was fixed from", () => {
   const warm = new Comparison();
   warm.same(empty, []);
   assert.equal(warm.same(a, b), same(a, b));
+  // What it found of a pair is kept for one question alone, so a run that compares many values with
+  // one another holds no answer for each pair once it is asked.
+  const left = { x: 1 };
+  const right = { x: 2 };
+  assert.equal(warm.same(left, right), false);
+  right.x = 1;
+  assert.equal(warm.same(left, right), true);
 });
 
 test("makes a value of the library's only through what checks it, and compares one it did not make as itself alone", () => {
@@ -566,7 +580,84 @@ test("names in an error what it was handed, without writing it as text", () => {
     () => LocalDate.parse(posing),
     () => Decimal.parse(posing),
     () => int().decodeJson(posing),
+    () => Messages.forLocale(posing),
+    () => Messages.fromProperties(posing),
   ]) {
     assert.throws(read, { name: "TypeError", message: /is a string, not an Object/ });
   }
+  assert.throws(() => float().min(posing), { name: "TypeError", message: /is a number, not an Object/ });
+});
+
+test("reads the arrays and options a program configures the library with by what they hold, running none of its code", () => {
+  // An array whose methods are the program's is read by index, as it holds its elements.
+  const posed = <T>(...values: T[]): T[] => {
+    for (const name of ["map", "forEach", "filter", "slice", Symbol.iterator]) {
+      Object.defineProperty(values, name, { value: never });
+    }
+    return values;
+  };
+  const issue = new Issue("custom", { path: ["a"] });
+  assert.equal(string().oneOf(posed("a")).decode("a").issues, undefined);
+  assert.equal(int().oneOf(posed(1)).decode(1).issues, undefined);
+  assert.equal(long().oneOf(posed(1n)).decode(1).issues, undefined);
+  assert.equal(float().oneOf(posed(1)).decode(1).issues, undefined);
+  assert.equal(list(int()).containsAll(posed(1)).decode([1]).issues, undefined);
+  assert.equal(enumOf(posed("A")).decode("a").issues, undefined);
+  assert.equal(strict(object(field("a", int())), posed("a")).decode({ a: 1 }).issues, undefined);
+  assert.equal(new Issues(posed(issue)).at(posed("a"))[0], issue);
+
+  // An element, an option or a member that is a getter is code, not a value, and is refused.
+  const getterAt0 = Object.defineProperty([0], 0, { get: never, enumerable: true }) as never;
+  const getterAs = (name: string) => Object.defineProperty({}, name, { get: never, enumerable: true }) as never;
+  for (const read of [
+    () => string().oneOf(getterAt0),
+    () => int().oneOf(getterAt0),
+    () => list(int()).containsAll(getterAt0),
+    () => enumOf(getterAt0),
+    () => new Issues(getterAt0),
+    () => new Issues([issue]).at(getterAt0),
+    () => enumOf(["a"], getterAs("string")),
+    () => literal("a", getterAs("message")),
+    () => new Issue("custom", getterAs("meta")),
+    () => Messages.english.withOverrides(getterAs("custom")),
+    () => encode.object(getterAs("name")),
+  ]) {
+    assert.throws(read, TypeError);
+  }
+  // What is no array is refused before its length or iterator is asked for.
+  const arrayLike = Object.defineProperty({}, "length", { get: never }) as never;
+  for (const read of [() => new Issues(arrayLike), () => list(int()).containsAll(arrayLike), () => strict(int(), arrayLike)]) {
+    assert.throws(read, { name: "TypeError", message: /is an array, not an Object/ });
+  }
+});
+
+test("says the value a list decoder gave as its check reads it, each part once", () => {
+  // A list whose map is the program's is said, as it is compared, by its elements.
+  const inner = Object.defineProperty([1], "map", { value: never });
+  const lists = list(list(int())).contains(inner);
+  assert.equal(lists.decode([[1]]).issues, undefined);
+  assert.deepEqual(lists.decode([]).issues?.list[0]?.meta.expected, [1]);
+  // A list with a getter is given as it is, and the issue names the getter in its place.
+  const withGetter = Object.defineProperty([1], 0, { get: never, enumerable: true });
+  assert.deepEqual(list(list(int())).contains(withGetter).decode([]).issues?.list[0]?.meta.expected, ["getter"]);
+  // Each element is said by its decoder, a float32 as a float32, below a list and a nullable alike.
+  const [said] = list(list(float()).nullable()).contains([0.1]).decode([]).issues?.list[0]?.meta.expected as Float[];
+  assert.equal(said?.width, 32);
+  // A list decoder of the program's class says its values as its class says them.
+  class Counted extends ListDecoder<number> {
+    override metaValue(value: number[]): unknown {
+      return value.length;
+    }
+  }
+  const counted = new Counted((input) => ok(input as number[]), int());
+  assert.equal(list(counted).contains([1, 2]).decode([]).issues?.list[0]?.meta.expected, 2);
+
+  // A list held in 40 places one within another is said once for each level.
+  let shared: unknown = 0;
+  let decoding: Decoder<unknown> = int();
+  for (let i = 0; i < 40; i += 1) {
+    shared = [shared, shared];
+    decoding = list(decoding);
+  }
+  assert.equal((list(decoding).contains(shared).decode([]).issues?.list[0]?.code), "missing_element");
 });

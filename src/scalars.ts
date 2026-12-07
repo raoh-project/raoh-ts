@@ -3,7 +3,7 @@
 import { Decimal } from "./decimal.ts";
 import { Chain, type Run } from "./decoder.ts";
 import { Float, type Width, nearestFloat } from "./float.ts";
-import { text, texts } from "./arguments.ts";
+import { elements, number, text, texts } from "./arguments.ts";
 import { inWords } from "./data.ts";
 import { kindOf, lexemeOf } from "./input.ts";
 import { Issue, type Result, failed, ok } from "./issue.ts";
@@ -123,7 +123,7 @@ export class StringDecoder extends Chain<string> {
   oneOf(allowed: readonly string[], message?: string): this {
     // Read once, here: changing the array afterwards changes neither what is allowed nor what an
     // issue lists.
-    const values = texts([...allowed], "an allowed string");
+    const values = texts(allowed, "the allowed strings");
     distinct(values);
     const held = new Set(values);
     const sorted = admittedValue(values.sort(compareValues), "the allowed strings");
@@ -515,7 +515,7 @@ export abstract class BoundedDecoder<T> extends Chain<T> {
   /** `oneOf` for the numeric decoders that have it. */
   protected allowing(allowed: readonly T[], message: string | undefined): this {
     const a = this.arithmetic;
-    const values = [...allowed].map((v) => this.#bound(v, "an allowed value").value);
+    const values = elements(allowed, "the allowed values").map((v) => this.#bound(v as T, "an allowed value").value);
     const held = values.map((v) => a.meta(v));
     distinct(held);
     const sorted = admittedValue(values.sort((x, y) => a.compare(x, y)).map((v) => a.meta(v)), "the allowed values");
@@ -624,20 +624,23 @@ export class FloatDecoder extends BoundedDecoder<number> {
   }
 
   min(min: number, message?: string): this {
-    return super.min(Math.fround(min), message);
+    return super.min(Math.fround(number(min, "the minimum")), message);
   }
 
   max(max: number, message?: string): this {
-    return super.max(Math.fround(max), message);
+    return super.max(Math.fround(number(max, "the maximum")), message);
   }
 
   range(min: number, max: number, message?: string): this {
-    return super.range(Math.fround(min), Math.fround(max), message);
+    return super.range(Math.fround(number(min, "the minimum")), Math.fround(number(max, "the maximum")), message);
   }
 
   /** Gives `not_allowed`, the allowed values in the float order, where the value is none of them. */
   oneOf(allowed: readonly number[], message?: string): this {
-    return this.allowing(allowed.map(Math.fround), message);
+    return this.allowing(
+      elements(allowed, "the allowed values").map((v, i) => Math.fround(number(v, `the allowed value at ${i}`))),
+      message,
+    );
   }
 }
 

@@ -11,6 +11,16 @@ import { Path } from "./path.ts";
 export type Run<T> = (input: unknown, path: Path) => Result<T>;
 
 /**
+ * What one {@link Decoder.metaValue} made so far of each value, by the decoder that made it: a value
+ * held in many places is made once for each decoder that says it, as two decoders may say one value
+ * two ways, a float32 and a float64.
+ */
+export type MetaReading = Map<object, Map<Decoder<unknown>, unknown>>;
+
+/** The method a decoder says a value with within a {@link MetaReading}; this library's alone. */
+export const metaWithin: unique symbol = Symbol("metaValue within a reading");
+
+/**
  * Reads a value of the input model into a `T`, or says everything that kept it from being one.
  *
  * What a decoder gives depends on the input alone, so a decoder can be kept and shared. An absent
@@ -29,6 +39,14 @@ export abstract class Decoder<T> {
    */
   metaValue(value: T): unknown {
     return described(value);
+  }
+
+  /**
+   * {@link metaValue} within `reading`, where a decoder of this library that holds others says a
+   * value made of others: what this decoder says is what its `metaValue` says.
+   */
+  [metaWithin](value: T, _reading: MetaReading): unknown {
+    return this.metaValue(value);
   }
 
   /** Reads `input` as the whole of what is being decoded. */
@@ -188,6 +206,10 @@ class Around<T> extends Decoder<T> {
 
   metaValue(value: T): unknown {
     return value === null || value === undefined ? value : this.#inner.metaValue(value);
+  }
+
+  [metaWithin](value: T, reading: MetaReading): unknown {
+    return value === null || value === undefined ? value : this.#inner[metaWithin](value, reading);
   }
 }
 

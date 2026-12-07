@@ -1,5 +1,6 @@
 // A set of values compared as the value model compares them.
 
+import { elements } from "./arguments.ts";
 import { Comparison, includesSame, keyOf, same } from "./meta.ts";
 import { madeHere, ofThisCopy, privately, tagged, token } from "./copy.ts";
 
@@ -24,12 +25,15 @@ export class ValueSet<E> implements Iterable<E> {
     madeHere(this, ValueSet);
   }
 
-  /** The set of the values given, each kept the first time it occurs. */
+  /**
+   * The set of the values given, each kept the first time it occurs. An array is read by index as
+   * it holds its elements; any other iterable by its iterator, which is the caller's to give.
+   */
   static of<E>(values: Iterable<E>): ValueSet<E> {
     const members: E[] = [];
     const keys = new Set<string>();
     const comparison = new Comparison();
-    for (const value of values) {
+    for (const value of (Array.isArray(values) ? elements(values, "the values") : values) as Iterable<E>) {
       const key = keyOf(value);
       if (key !== undefined) {
         if (keys.has(key)) {

@@ -1,4 +1,11 @@
-// What a caller configures a decoder, an issue or a path with, refused where it is given.
+// What a caller configures a decoder, an issue or a path with, read where it is given.
+//
+// What a program hands the library as an argument is read as any value the library is handed is
+// read (data.ts): by what it holds, running none of the program's code. The type TypeScript gives a
+// parameter holds only in TypeScript; at run time an argument is whatever the caller passed, and
+// asking it for a method, its length, its iterator, a property or its number runs what it
+// defines. So each argument is read through one of the readers here, by its shape, before anything
+// else asks it for anything, and what is not of that shape is refused with a `TypeError`.
 //
 // A name, a symbol, a message or a pattern a caller gives ends up in an issue: as its sentence, its
 // metadata or its path. An issue holds only text, sequences of Unicode scalar values, as JSON and
@@ -6,7 +13,7 @@
 // So a string that is not text is refused where it is given, and not where an input first makes
 // an issue of it.
 
-import { inWords } from "./data.ts";
+import { GETTER, elementAt, eachOwnProperty, hasHole, inWords, inheritedProperty } from "./data.ts";
 
 /**
  * `value`, a string of Unicode scalar values.
@@ -22,9 +29,7 @@ export function text(value: unknown, what: string): string {
 }
 
 /**
- * `value`, a string: where a string is what an operation reads, a value of any other type is refused
- * before the operation asks anything of it, as asking an object for a method or its text runs code
- * of the program's.
+ * `value`, a string.
  *
  * @throws {TypeError} where it is not a string
  */
@@ -35,12 +40,87 @@ export function string(value: unknown, what: string): string {
   return value;
 }
 
-/** Each of `values`, as {@link text} reads it. */
-export function texts(values: readonly unknown[], what: string): string[] {
-  return values.map((value, i) => text(value, `${what} at ${i}`));
+/**
+ * `value`, a number, which no conversion of the program's made one.
+ *
+ * @throws {TypeError} where it is not a number
+ */
+export function number(value: unknown, what: string): number {
+  if (typeof value !== "number") {
+    throw new TypeError(`${what} is a number, not ${inWords(value)}`);
+  }
+  return value;
+}
+
+/**
+ * The elements of `value`, an array, read by index as the array holds them: no `map`, iterator or
+ * getter of the program's runs.
+ *
+ * @throws {TypeError} where it is not an array, or has a hole or an element that is a getter
+ */
+export function elements(value: unknown, what: string): unknown[] {
+  if (!Array.isArray(value)) {
+    throw new TypeError(`${what} is an array, not ${inWords(value)}`);
+  }
+  // Holes are counted from the keys the array holds, so a sparse array of a vast length is not
+  // walked index by index before it is refused.
+  if (hasHole(value)) {
+    throw new TypeError(`${what} has a hole, a place no element is at`);
+  }
+  const out: unknown[] = [];
+  for (let i = 0; i < value.length; i += 1) {
+    const element = elementAt(value, i);
+    if (element === GETTER) {
+      throw new TypeError(`${what} has a getter at ${i}, which is code and no element`);
+    }
+    out.push(element);
+  }
+  return out;
+}
+
+/** Each of `values`, an array, as {@link text} reads it. */
+export function texts(values: unknown, what: string): string[] {
+  return elements(values, what).map((value, i) => text(value, `${what} at ${i}`));
+}
+
+/**
+ * The option `name` of `options`, an object of options, as it holds it, its own or its class's:
+ * `undefined` where it has none.
+ *
+ * @throws {TypeError} where `options` is no object, or the option is a getter
+ */
+export function option(options: unknown, name: string, what: string): unknown {
+  if (typeof options !== "object" || options === null) {
+    throw new TypeError(`${what} is an object, not ${inWords(options)}`);
+  }
+  const found = inheritedProperty(options, name);
+  if (found === GETTER) {
+    throw new TypeError(`${what} has a getter as ${name}, which is code and no option`);
+  }
+  return found;
+}
+
+/**
+ * The members of `record`, an object, by name in the order `Object.entries` gives them, each as it
+ * holds it.
+ *
+ * @throws {TypeError} where it is no object, or a member is a getter
+ */
+export function members(record: unknown, what: string): [string, unknown][] {
+  if (typeof record !== "object" || record === null) {
+    throw new TypeError(`${what} is an object, not ${inWords(record)}`);
+  }
+  const out: [string, unknown][] = [];
+  for (const [name, value] of eachOwnProperty(record)) {
+    if (value === GETTER) {
+      throw new TypeError(`${what} has a getter as ${name}, which is code and no member`);
+    }
+    out.push([name, value]);
+  }
+  return out;
 }
 
 /** The sentence given to an operation, where one is. */
-export function message(value: string | undefined): string | undefined {
+export function message(value: unknown): string | undefined {
   return value === undefined ? undefined : text(value, "a message");
 }

@@ -1,7 +1,7 @@
 // Where in the input an issue is.
 
 import { madeHere, ofThisCopy, privately, tagged, token } from "./copy.ts";
-import { string, text } from "./arguments.ts";
+import { elements, string, text } from "./arguments.ts";
 import { inWords } from "./data.ts";
 
 /**
@@ -148,8 +148,8 @@ export class Path {
  *
  * @throws {TypeError} where `given` carries the name of a path and this copy did not make it
  */
-export function heldPath(given: Path | readonly (string | number)[]): Path {
-  return ofThisCopy(given, Path, "Path") ? given : Path.of(...(given as readonly (string | number)[]));
+export function heldPath(given: unknown): Path {
+  return ofThisCopy(given, Path, "Path") ? given : Path.of(...(elements(given, "a path's segments") as (string | number)[]));
 }
 
 /** `path`, refused where another copy of the library made it. */

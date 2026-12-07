@@ -4,8 +4,8 @@ import { type MessageResolver, Messages } from "./messages.ts";
 import { Path, heldPath } from "./path.ts";
 import { type IssueWire, issueWire } from "./wire.ts";
 import { isExactly, isMadeAs, madeHere, ofThisCopy, tagged } from "./copy.ts";
-import { text } from "./arguments.ts";
-import { elementAt, inWords, ownProperty } from "./data.ts";
+import { elements, option, text } from "./arguments.ts";
+import { inWords, ownProperty } from "./data.ts";
 import { admitted } from "./metadata.ts";
 
 /** What an issue is made with, besides its code. */
@@ -42,10 +42,14 @@ export class Issue {
 
   constructor(code: string, init: IssueInit = {}) {
     this.code = text(code, "an issue's code");
-    this.messageKey = text(init.messageKey ?? code, "an issue's message key");
-    this.meta = admitted(init.meta ?? {});
-    this.givenMessage = init.message === undefined ? undefined : text(init.message, "an issue's message");
-    this.path = init.path === undefined ? Path.ROOT : heldPath(init.path);
+    const messageKey = option(init, "messageKey", "an issue's init");
+    const meta = option(init, "meta", "an issue's init");
+    const message = option(init, "message", "an issue's init");
+    const path = option(init, "path", "an issue's init");
+    this.messageKey = text(messageKey ?? code, "an issue's message key");
+    this.meta = admitted((meta ?? {}) as Readonly<Record<string, unknown>>);
+    this.givenMessage = message === undefined ? undefined : text(message, "an issue's message");
+    this.path = path === undefined ? Path.ROOT : heldPath(path);
     // What an issue says is fixed when it is made: readonly holds only in TypeScript.
     madeHere(this, Issue);
   }
@@ -96,18 +100,16 @@ export class Issues implements Iterable<Issue> {
   readonly #list: readonly Issue[];
 
   constructor(issues: readonly Issue[]) {
-    if (issues.length === 0) {
+    const given = elements(issues, "the issues");
+    if (given.length === 0) {
       throw new RangeError("a failure has at least one issue");
     }
-    const list: Issue[] = [];
-    for (let i = 0; i < issues.length; i += 1) {
-      const issue = elementAt(issues, i);
+    for (const issue of given) {
       if (!ofThisCopy(issue, Issue, "Issue") || !isMadeAs(issue, Issue)) {
         throw new TypeError(`${inWords(issue)} is not an issue`);
       }
-      list.push(issue);
     }
-    this.#list = Object.freeze(list);
+    this.#list = Object.freeze(given as Issue[]);
     madeHere(this, Issues);
   }
 
@@ -141,7 +143,7 @@ export class Issues implements Iterable<Issue> {
    * path below or above it is not at it.
    */
   at(path: Path | readonly (string | number)[]): readonly Issue[] {
-    const wanted = ofThisCopy(path, Path, "Path") ? path : Path.of(...(path as readonly (string | number)[]));
+    const wanted = heldPath(path);
     return this.#list.filter((issue) => issue.path.equals(wanted));
   }
 

@@ -183,16 +183,26 @@ any other caller, `Reflect.construct` included: `Path`, `ValueSet` and `Messages
 their static methods, the temporal values by parsing. A member that is a getter is refused where a
 decoder reads it, and a `toString`, `toJSON` or iterator the program defines is never called. What
 reads a string, such as `Path.parse`, `Decimal.parse`, `decodeJson` and the `JsonNumber`
-constructor, refuses anything else with a `TypeError` before it asks it for anything. A
-`Proxy` is what JavaScript leaves no way around: it is read through its traps.
+constructor, refuses anything else with a `TypeError` before it asks it for anything. What a
+program configures the library with is read the same way, whatever type TypeScript gives the
+parameter: an array of allowed values, symbols, known fields, required elements, issues or path
+segments by its indexes, so its `map` and iterator are never called, and an object of options, an
+issue's init, a property of an encoder and the overrides of a catalogue by the properties it holds.
+An element, option or member that is a getter, and an array that is no array, are refused with a
+`TypeError` where they are given. `ValueSet.of` reads an iterable that is no array by its iterator,
+which is what it takes. A list decoder's `metaValue` reads each list by its indexes too, so what an
+issue says of a required element is what was compared, and a list held in many places is said once
+for each decoder that says it. A `Proxy` is what JavaScript leaves no way around: it is read
+through its traps.
 
 Comparing is another question: what the program's values mean is the program's to say. `same`,
 and so `unique`, `contains`, `containsAll` and `ValueSet`, compares two values of the model as the
 model does, a set by its members each counted once and a map by its members in any order, and a
 value outside it by the `equals` its class has, or as itself alone where it has none; a getter
-named `equals` is no such method, and is not run. Two values compared once are not compared again
-in the same run, whatever the answer, so values that share their parts are compared in time that
-grows with the parts, not with the places they are held. A list,
+named `equals` is no such method, and is not run. Within one comparison two values compared once
+are not compared again, whatever the answer, so values that share their parts are compared in time
+that grows with the parts, not with the places they are held; the answer for a pair is kept for
+that comparison alone, so `unique` over many values keeps no answer for each pair of them. A list,
 set, map or record that holds itself or nests deeper than 1000 is outside the model, so a
 comparison always ends. Whether a value is in the model is told from the whole of what it holds,
 read once, so it does not depend on what was compared before it. A value that carries the name of one of this library's classes and that
