@@ -217,7 +217,10 @@ Comparing is another question: what the program's values mean is the program's t
 and so `unique`, `contains`, `containsAll` and `ValueSet`, compares two values of the model as the
 model does, a set by its members each counted once and a map by its members in any order, and a
 value outside it by the `equals` its class has, or as itself alone where it has none; a getter
-named `equals` is no such method, and is not run. Within one comparison two values compared once
+named `equals` is no such method, and is not run. A comparison reads each value it is given once,
+as it is then, into a frozen copy of its own, as `contains` fixes its element, and compares the
+copies; so what it finds holds whatever runs before it is done, and `unique`, `containsAll` and
+`ValueSet.of` read every value before they compare any. Within one comparison two values compared once
 are not compared again, whatever the answer, an `equals` asked once a pair. So values of the model
 that share their parts are compared in time that grows with the parts, not with the places they
 are held. The answer for a pair is kept for that comparison alone, so `unique` over many values
@@ -311,7 +314,9 @@ number a `JsonNumber` holding its lexeme and every object a `Map` holding its me
 A decoder also reads what an application already has: plain objects, arrays, strings, booleans,
 `null`, and numbers as JavaScript `number` or `bigint`, as a `Decimal`, which is read at its scale,
 or as `JSON.rawJSON` makes them, which keeps their text. `undefined` is an absent value. An object is a `Map` of string keys, or an object
-whose data are its own properties. What the input model has no place for — a string holding an
+`Object.prototype.toString` calls `Object`: a plain object, or an instance of a class of the
+program's that gives itself no other name with `Symbol.toStringTag`. One whose tag a getter
+computes is refused, since naming it would run the getter. What the input model has no place for — a string holding an
 unpaired surrogate, an array with a hole, a `Date`, a `Set`, a `String` object — is refused with a
 `TypeError` rather than read as some other value. Such a
 number has already been converted, so a decoder reads the number it is, not the text it was:

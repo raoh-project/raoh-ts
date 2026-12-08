@@ -70,13 +70,13 @@ export type Kind = "null" | "boolean" | "number" | "string" | "array" | "object"
  *
  * This is where a JavaScript value is read as a value of the input model, for a decoder and for
  * {@link stringify} alike. A string is one only where it is a sequence of Unicode scalar values;
- * an object is a `Map` of string keys, or an object whose data are its own properties, plain or an
- * instance of a class of the program's. A value that holds its data elsewhere — a `Date`, a `Set`,
- * a `String` or `Number` object, a typed array, a function — is no value of the input model, and
- * reading it as an object of no members, or of its characters, would read something it is not.
- * A value is read by what it holds and runs no code of the program's (data.ts): a member that is a
- * getter is refused where it is read, and an object whose class computes its `Symbol.toStringTag`
- * is no object of the input model.
+ * an object is a `Map` of string keys, or an object `Object.prototype.toString` calls `Object`
+ * (data.ts `isRecord`): a plain object, or an instance of a class of the program's that gives itself
+ * no other name. A value that holds its data elsewhere — a `Date`, a `Set`, a `String` or `Number`
+ * object, a typed array, a function — is no value of the input model, and reading it as an object
+ * of no members, or of its characters, would read something it is not. A value is read by what it
+ * holds and runs no code of the program's (data.ts): a member that is a getter is refused where it
+ * is read, and an object whose tag a getter computes is no object of the input model.
  *
  * @throws {TypeError} for a value that is no value of the input model
  */

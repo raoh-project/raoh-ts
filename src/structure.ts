@@ -20,7 +20,7 @@ import {
 } from "./decoder.ts";
 import { elementsOf, isObject, kindOf, memberOf, membersOf } from "./input.ts";
 import { type Failed, Issue, Issues, type Result, failed, ok } from "./issue.ts";
-import { GETTER, boundTo, eachEntryOf, elementAt, hasHole, inheritedProperty, isMap, isRecord, ownProperties } from "./data.ts";
+import { GETTER, boundTo, eachEntryOf, elementAt, inheritedProperty, isMap, isRecord, ownProperties } from "./data.ts";
 import { type Comparand, Comparison, comparand, compareCodePoints, includesSame, keyOf } from "./meta.ts";
 import { described, describedMeta } from "./metadata.ts";
 import { type Path, pathArgument } from "./path.ts";

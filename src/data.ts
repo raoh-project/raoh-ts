@@ -193,10 +193,13 @@ export function inheritedProperty(value: object, key: PropertyKey): unknown {
 }
 
 /**
- * Whether `value` is an object whose data are its own properties: a plain object, one of no
- * prototype, or an instance of a class of the program's. A value that holds its data elsewhere — a
- * `Date`, a `Map`, a `Set`, a `String` or `Number` object, a typed array, a function — is not, and
- * nor is one whose class computes what it is called, which would run that code to say.
+ * Whether `value` is an object `Object.prototype.toString` calls `Object`: a plain object, one of no
+ * prototype, or an instance of a class of the program's that gives itself no other name with
+ * `Symbol.toStringTag`. A value that holds its data elsewhere — a `Date`, a `Map`, a `Set`, a
+ * `String` or `Number` object, a typed array, a function — is called otherwise, by its slots or by
+ * the tag its built-in prototype holds. One whose tag a getter computes is not one, as naming it
+ * would run that getter. The tag is what the object says it is, read as it is held: one that holds
+ * `Object` as its tag is called `Object`, whatever its slots.
  */
 export function isRecord(value: unknown): value is object {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {

@@ -73,7 +73,7 @@ export type MetaKind =
   | "record";
 
 /** A kind of value that holds others. */
-type Holder = "list" | "set" | "map" | "record";
+export type Holder = "list" | "set" | "map" | "record";
 
 /**
  * How many levels the JSON of a value an issue's metadata holds nests at most: a list, a set, a
@@ -202,6 +202,25 @@ export function eachSetMember(value: object): Iterable<unknown> {
  */
 export function eachMember(value: object, kind: "map" | "record"): Iterable<readonly [unknown, unknown]> {
   return kind === "map" ? eachEntryOf(value as ReadonlyMap<unknown, unknown>) : eachOwnProperty(value);
+}
+
+/**
+ * What `value`, a list, set, map or record, holds, in order: each element or member, with its key
+ * in a map or a record. A part that is a getter is {@link GETTER}, and a key of a `Map` is whatever
+ * the map holds, for each reader to tell what that puts outside the model. A list with a hole holds
+ * no value at that index, and is `undefined`, told before any element is read.
+ */
+export function partsOf(value: object, kind: Holder): (readonly [unknown, unknown])[] | undefined {
+  switch (kind) {
+    case "list": {
+      const list = value as readonly unknown[];
+      return hasHole(list) ? undefined : Array.from({ length: list.length }, (_, i) => [undefined, elementAt(list, i)] as const);
+    }
+    case "set":
+      return Array.from(eachSetMember(value), (member) => [undefined, member] as const);
+    default:
+      return [...eachMember(value, kind)];
+  }
 }
 
 /** Whether `value` is a list, set or record an issue's metadata holds. */
@@ -696,44 +715,31 @@ class Reading {
    */
   #partsOf(node: Node): [string | undefined, unknown, string][] {
     const { value, kind, what } = node;
-    const parts: [string | undefined, unknown, string][] = [];
-    switch (kind) {
-      case "list": {
-        const list = value as readonly unknown[];
-        if (hasHole(list)) {
-          return this.#shaped(node, `${what} is a list with a hole, which holds no value`, "list with a hole");
-        }
-        for (let i = 0; i < list.length; i += 1) {
-          parts.push([undefined, elementAt(list, i), `${what} at ${i}`]);
-        }
-        return parts;
-      }
-      case "set":
-        for (const member of eachSetMember(value)) {
-          parts.push([undefined, member, `a member of ${what}`]);
-        }
-        return parts;
-      case "map":
-      case "record":
-        for (const [name, each] of eachMember(value, kind)) {
-          if (typeof name !== "string") {
-            return this.#shaped(
-              node,
-              `${what} has the key ${nameOf(name)}, and a map an issue holds has text keys`,
-              `${nameOf(value)} with a key that is no text`,
-            );
-          }
-          if (!name.isWellFormed()) {
-            return this.#shaped(
-              node,
-              `a member name of ${what} holds an unpaired surrogate, which is no text`,
-              `${nameOf(value)} with a member name that is no text`,
-            );
-          }
-          parts.push([name, each, `${what} ${name}`]);
-        }
-        return parts;
+    const held = partsOf(value, kind);
+    if (held === undefined) {
+      return this.#shaped(node, `${what} is a list with a hole, which holds no value`, "list with a hole");
     }
+    const parts: [string | undefined, unknown, string][] = [];
+    for (const [i, [name, each]] of held.entries()) {
+      if (kind === "list" || kind === "set") {
+        parts.push([undefined, each, kind === "list" ? `${what} at ${i}` : `a member of ${what}`]);
+      } else if (typeof name !== "string") {
+        return this.#shaped(
+          node,
+          `${what} has the key ${nameOf(name)}, and a map an issue holds has text keys`,
+          `${nameOf(value)} with a key that is no text`,
+        );
+      } else if (!name.isWellFormed()) {
+        return this.#shaped(
+          node,
+          `a member name of ${what} holds an unpaired surrogate, which is no text`,
+          `${nameOf(value)} with a member name that is no text`,
+        );
+      } else {
+        parts.push([name, each, `${what} ${name}`]);
+      }
+    }
+    return parts;
   }
 
   #shaped(node: Node, refusal: string, name: string): [] {

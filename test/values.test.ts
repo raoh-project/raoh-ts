@@ -558,14 +558,22 @@ test("compares a fixed value as the value it was fixed from", () => {
   const warm = new Comparison();
   warm.same(empty, []);
   assert.equal(warm.same(a, b), same(a, b));
-  // What it found of a pair is kept for one question alone, so a run that compares many values with
-  // one another holds no answer for each pair once it is asked. What else it keeps holds for values
-  // that do not change while it is used, which this does not ask.
+  // A run reads each value once, as it is when the run is first given it, and compares that; a
+  // new run reads it anew.
   const left = { x: 1 };
   const right = { x: 2 };
   assert.equal(warm.same(left, right), false);
   right.x = 1;
-  assert.equal(warm.same(left, right), true);
+  assert.equal(warm.same(left, right), false);
+  assert.equal(same(left, right), true);
+  // An iterator is the program's code: ValueSet.of reads it to its end before it compares.
+  const first = { x: 1 };
+  function* changing(): Generator<{ x: number }> {
+    yield first;
+    yield { x: 2 };
+    first.x = 2;
+  }
+  assert.equal(ValueSet.of(changing()).size, 1);
 });
 
 test("makes a value of the library's only through what checks it, and compares one it did not make as itself alone", () => {

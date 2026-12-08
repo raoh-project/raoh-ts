@@ -27,13 +27,15 @@ export class ValueSet<E> implements Iterable<E> {
 
   /**
    * The set of the values given, each kept the first time it occurs. An array is read by index as
-   * it holds its elements; any other iterable by its iterator, which is the caller's to give.
+   * it holds its elements; any other iterable by its iterator, which is the caller's to give, read
+   * to its end before any value is compared, as a comparison reads each value once.
    */
   static of<E>(values: Iterable<E>): ValueSet<E> {
+    const given = (Array.isArray(values) ? elements(values, "the values") : [...values]) as readonly E[];
     const members: E[] = [];
     const keys = new Set<string>();
     const comparison = new Comparison();
-    for (const value of (Array.isArray(values) ? elements(values, "the values") : values) as Iterable<E>) {
+    for (const value of given) {
       const key = keyOf(value);
       if (key !== undefined) {
         if (keys.has(key)) {
