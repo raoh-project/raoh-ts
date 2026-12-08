@@ -1,6 +1,8 @@
 // Where in the input an issue is.
 
-import { ofThisCopy, tagOf } from "./copy.ts";
+import { madeHere, ofThisCopy, privately, tagged, token } from "./copy.ts";
+import { elements, string, text } from "./arguments.ts";
+import { inWords } from "./data.ts";
 
 /**
  * A step into the input: a reference token of a JSON Pointer (RFC 6901). It is the name of an
@@ -8,6 +10,45 @@ import { ofThisCopy, tagOf } from "./copy.ts";
  * value it is applied to to say, as RFC 6901 has it, so a path holds the text and nothing more.
  */
 export type Segment = string;
+
+/** Reads how deep a `Path` is; the class hands it over in its static block. */
+let depthIn: (path: Path) => number;
+/** Whether a value is a `Path` this copy's constructor made, asked of what it holds. */
+let isPathHere: (value: object) => boolean;
+
+/**
+ * Refuses `value` unless it is a path this copy made, before anything of it is read: where a
+ * decoder, a field or an issue is handed a path from outside the library, which is every place a
+ * class of the program's calls one with the path it was given.
+ *
+ * @throws {TypeError} where it is none
+ */
+export function pathArgument(value: unknown): asserts value is Path {
+  if (typeof value !== "object" || value === null || !isPathHere(value)) {
+    thisCopys(value as Path);
+  }
+}
+
+/** How many segments `path`, a path this library made, has. */
+export function depthOf(path: Path): number {
+  return depthIn(path);
+}
+
+/** Reads the parent of a `Path`; the class hands it over in its static block. */
+let parentIn: (path: Path) => Path | undefined;
+
+/**
+ * Whether `path` is `ancestor` or below it, `steps` segments further down: a path equal to
+ * `ancestor` reached by walking up. A decoder that makes a child of the path it was given reaches
+ * that very path; one that makes its paths anew reaches an equal one.
+ */
+export function isBelow(path: Path, ancestor: Path, steps: number): boolean {
+  let at: Path | undefined = path;
+  for (let i = 0; i < steps && at !== undefined; i += 1) {
+    at = parentIn(at);
+  }
+  return at !== undefined && (at === ancestor || at.equals(ancestor));
+}
 
 /**
  * A path into the input, kept as its segments and written as a JSON Pointer only when it is
@@ -19,18 +60,27 @@ export type Segment = string;
  */
 export class Path {
   /** The input itself. */
-  static readonly ROOT: Path = new Path(undefined, undefined);
+  static readonly ROOT: Path = new Path(token, undefined, undefined);
 
   readonly #parent: Path | undefined;
   readonly #segment: Segment | undefined;
+  /** How many segments the path has: how deep in the input what it points at is. */
+  readonly #depth: number;
 
-  private constructor(parent: Path | undefined, segment: Segment | undefined) {
+  /** Takes a parent this library made and a segment {@link child} checked. */
+  private constructor(given: typeof token, parent: Path | undefined, segment: Segment | undefined) {
+    privately(given, "Path", "Path.of, Path.parse or child");
     this.#parent = parent;
     this.#segment = segment;
+    this.#depth = parent === undefined ? 0 : parent.#depth + 1;
+    madeHere(this, Path);
   }
 
-  get [Symbol.toStringTag](): string {
-    return tagOf("Path");
+  static {
+    tagged(this, "Path");
+    depthIn = (path) => path.#depth;
+    isPathHere = (value) => #depth in value;
+    parentIn = (path) => path.#parent;
   }
 
   /** The path of the given segments, from the root; an index is its decimal text. */
@@ -48,7 +98,7 @@ export class Path {
    * @throws {SyntaxError} when the text is not a JSON Pointer
    */
   static parse(pointer: string): Path {
-    if (pointer === "") {
+    if (string(pointer, "a JSON Pointer") === "") {
       return Path.ROOT;
     }
     if (!pointer.startsWith("/")) {
@@ -70,12 +120,16 @@ export class Path {
    *
    * @throws {RangeError} for a number that is not an index: negative, fractional, or beyond
    *   the integers a JavaScript number holds exactly
+   * @throws {TypeError} for a segment that is neither a number nor text
    */
   child(segment: string | number): Path {
-    if (typeof segment === "number" && !(Number.isSafeInteger(segment) && segment >= 0)) {
-      throw new RangeError(`${segment} is not an array index`);
+    if (typeof segment === "number") {
+      if (!(Number.isSafeInteger(segment) && segment >= 0)) {
+        throw new RangeError(`${segment} is not an array index`);
+      }
+      return new Path(token, this, String(segment));
     }
-    return new Path(this, String(segment));
+    return new Path(token, this, text(segment, "a path segment"));
   }
 
   /** `relative`, read as starting where this path ends. */
@@ -132,9 +186,20 @@ export class Path {
   }
 }
 
+/**
+ * The path an issue holds for `given`: a path this library made, or the path of its segments. No
+ * class extends `Path`, whose constructor only this library calls, so a path this library made is
+ * one `Path` itself made.
+ *
+ * @throws {TypeError} where `given` carries the name of a path and this copy did not make it
+ */
+export function heldPath(given: unknown): Path {
+  return ofThisCopy(given, Path, "Path") ? given : Path.of(...(elements(given, "a path's segments") as (string | number)[]));
+}
+
 /** `path`, refused where another copy of the library made it. */
 function thisCopys(path: Path): void {
   if (!ofThisCopy(path, Path, "Path")) {
-    throw new TypeError(`${String(path)} is not a Path`);
+    throw new TypeError(`${inWords(path)} is not a Path`);
   }
 }

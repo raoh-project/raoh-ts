@@ -1,7 +1,10 @@
 // Writing an issue's message in a person's language.
 
+import { func, members, string, text, withMethods } from "./arguments.ts";
+import { ofThisCopy, privately, token } from "./copy.ts";
+import { boundTo, inWords, inheritedProperty } from "./data.ts";
 import { CATALOG } from "./catalog.ts";
-import type { Issue } from "./issue.ts";
+import { Issue } from "./issue.ts";
 import { messageForm } from "./meta.ts";
 
 /** Writes the sentence for an issue that carries no message of its own. */
@@ -9,8 +12,26 @@ export interface MessageResolver {
   resolve(issue: Issue): string;
 }
 
+/**
+ * How `resolver` writes a sentence: its `resolve`, a method it or its class holds, asked for once
+ * here, so that a getter of the program's named `resolve` is refused and not run.
+ *
+ * @throws {TypeError} where it has no such method
+ */
+export function resolverOf(resolver: MessageResolver): (issue: Issue) => string {
+  const resolve = inheritedProperty(withMethods(resolver, "a message resolver", "resolve"), "resolve") as MessageResolver["resolve"];
+  const resolves = boundTo(resolve, resolver);
+  return (issue) => string(resolves(issue), "the sentence a message resolver writes");
+}
+
 /** The message key of an issue for text that is not JSON, which the specification leaves outside its input model. */
 export const INVALID_FORMAT_JSON = "invalid_format.json";
+
+/**
+ * The message key of an issue for a value a `lazy` decoder reaches deeper in the input than
+ * any JSON text `parse` reads, which the specification sets no bound to; `max` is the bound.
+ */
+export const INVALID_FORMAT_DEPTH = "invalid_format.depth";
 
 /**
  * A catalogue of message templates keyed by message key or code, over the catalogue it falls
@@ -30,11 +51,21 @@ export class Messages implements MessageResolver {
   readonly #parent: Messages | undefined;
   readonly #fallback: ((issue: Issue) => string) | undefined;
 
+  /** Takes a map of templates no one else holds, and a parent this library made. */
   private constructor(
+    given: typeof token,
     templates: ReadonlyMap<string, string>,
     parent: Messages | undefined,
     fallback: ((issue: Issue) => string) | undefined = undefined,
   ) {
+    privately(given, "Messages", "Messages.fromProperties, empty or one of the catalogues");
+    if (parent !== undefined && !(typeof parent === "object" && parent !== null && #templates in parent)) {
+      throw new TypeError(`a catalogue falls back to a catalogue, not to ${inWords(parent)}`);
+    }
+    // A template is an issue's sentence: what is no text is refused where the catalogue is made.
+    for (const [key, template] of templates) {
+      text(template, `the template of ${text(key, "a message key")}`);
+    }
     this.#templates = templates;
     this.#parent = parent;
     this.#fallback = fallback;
@@ -43,16 +74,20 @@ export class Messages implements MessageResolver {
   /** The English catalogue of the Raoh Specification. Every issue's default message comes from it. */
   static readonly english: Messages = Messages.fromProperties(CATALOG.en).withOverrides({
     [INVALID_FORMAT_JSON]: "not valid JSON",
+    [INVALID_FORMAT_DEPTH]: "nested more than {max} levels deep",
   });
 
   /** The Japanese catalogue of the Raoh Specification, over the English one. */
   static readonly japanese: Messages = Messages.fromProperties(CATALOG.ja)
-    .withOverrides({ [INVALID_FORMAT_JSON]: "JSONとして読めません" })
+    .withOverrides({
+      [INVALID_FORMAT_JSON]: "JSONとして読めません",
+      [INVALID_FORMAT_DEPTH]: "入れ子が{max}段より深くなっています",
+    })
     .fallingBackTo(Messages.english);
 
   /** A catalogue with no templates, in which every issue reads `validation failed: <code>`. */
   static empty(): Messages {
-    return new Messages(new Map(), undefined);
+    return new Messages(token, new Map(), undefined);
   }
 
   /**
@@ -65,10 +100,10 @@ export class Messages implements MessageResolver {
    */
   static fromProperties(text: string): Messages {
     const templates = new Map<string, string>();
-    for (const [key, template] of loadProperties(text)) {
+    for (const [key, template] of loadProperties(string(text, "a properties text"))) {
       templates.set(key.startsWith("raoh.") ? key.slice("raoh.".length) : key, template);
     }
-    return new Messages(templates, undefined);
+    return new Messages(token, templates, undefined);
   }
 
   /**
@@ -76,13 +111,14 @@ export class Messages implements MessageResolver {
    * English for any other language.
    */
   static forLocale(locale: string): Messages {
-    const language = locale.split(/[-_]/)[0]?.toLowerCase();
+    const language = string(locale, "a locale").split(/[-_]/)[0]?.toLowerCase();
     return language === "ja" ? Messages.japanese : Messages.english;
   }
 
   /** This catalogue with `parent` beneath its last layer, as a locale's file sits over its parent's. */
   fallingBackTo(parent: Messages): Messages {
     return new Messages(
+      token,
       this.#templates,
       this.#parent === undefined ? parent : this.#parent.fallingBackTo(parent),
       this.#fallback,
@@ -95,12 +131,16 @@ export class Messages implements MessageResolver {
    * sentence it has for them, and still lets a catalogue that does have a template for one win.
    */
   withFallback(fallback: (issue: Issue) => string): Messages {
-    return new Messages(this.#templates, this.#parent, fallback);
+    return new Messages(token, this.#templates, this.#parent, func<(issue: Issue) => string>(fallback, "withFallback's argument"));
   }
 
   /** A layer of `overrides`, keyed by message key or code, over this catalogue. */
   withOverrides(overrides: Readonly<Record<string, string>>): Messages {
-    return new Messages(new Map(Object.entries(overrides)), this);
+    const templates = new Map<string, string>();
+    for (const [key, template] of members(overrides, "the overrides")) {
+      templates.set(text(key, "a message key"), text(template, `the template of ${key}`));
+    }
+    return new Messages(token, templates, this);
   }
 
   /** The template the most specific layer holding `key` has, if one does. */
@@ -128,6 +168,9 @@ export class Messages implements MessageResolver {
   }
 
   resolve(issue: Issue): string {
+    if (!ofThisCopy(issue, Issue, "Issue")) {
+      throw new TypeError(`a catalogue writes the sentence of an Issue, not of ${inWords(issue)}`);
+    }
     let fallback: ((issue: Issue) => string) | undefined;
     for (let layer: Messages | undefined = this; layer !== undefined; layer = layer.#parent) {
       const template = layer.#templates.get(issue.messageKey) ?? layer.#templates.get(issue.code);
@@ -136,7 +179,9 @@ export class Messages implements MessageResolver {
       }
       fallback ??= layer.#fallback;
     }
-    return fallback === undefined ? `validation failed: ${issue.code}` : fallback(issue);
+    return fallback === undefined
+      ? `validation failed: ${issue.code}`
+      : string(fallback(issue), "the sentence withFallback's function writes");
   }
 }
 
@@ -145,7 +190,7 @@ const PLACEHOLDER = /\{([A-Za-z_][A-Za-z0-9_.-]*)\}/g;
 /** `template` with each `{name}` replaced by the message form of the entry `name`, or left as written where there is none. */
 function fill(template: string, meta: Readonly<Record<string, unknown>>): string {
   return template.replace(PLACEHOLDER, (written, name: string) =>
-    Object.prototype.hasOwnProperty.call(meta, name) ? messageForm(meta[name]) : written,
+    Object.hasOwn(meta, name) ? messageForm(meta[name]) : written,
   );
 }
 

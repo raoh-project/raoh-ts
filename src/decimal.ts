@@ -1,6 +1,19 @@
 // A decimal number that keeps the scale it was written with.
 
-import { tagOf } from "./copy.ts";
+import { string } from "./arguments.ts";
+import { madeHere, ofThisCopy, tagged } from "./copy.ts";
+import { inWords } from "./data.ts";
+
+/**
+ * Refuses `value` unless it is a decimal this copy made, before anything of it is read.
+ *
+ * @throws {TypeError} where it is none
+ */
+function decimalArgument(value: unknown, what: string): asserts value is Decimal {
+  if (!ofThisCopy(value, Decimal, "Decimal")) {
+    throw new TypeError(`${what} is a Decimal, not ${inWords(value)}`);
+  }
+}
 
 const NUMBER = /^([+-]?)([0-9]+)(?:\.([0-9]*))?(?:[eE]([+-]?[0-9]+))?$|^([+-]?)\.([0-9]+)(?:[eE]([+-]?[0-9]+))?$/;
 
@@ -20,15 +33,15 @@ export class Decimal {
 
   constructor(coefficient: bigint, scale: number) {
     if (typeof coefficient !== "bigint") {
-      throw new TypeError(`a decimal's coefficient is a bigint, not ${String(coefficient)}`);
+      throw new TypeError(`a decimal's coefficient is a bigint, not ${inWords(coefficient)}`);
     }
     if (!Number.isInteger(scale) || scale < INT32_MIN || scale > INT32_MAX) {
-      throw new RangeError(`a decimal's scale is an int32, not ${scale}`);
+      throw new RangeError(`a decimal's scale is an int32, not ${inWords(scale)}`);
     }
     this.coefficient = coefficient;
     this.scale = scale;
     // A value, so that no one holding it can make it another: readonly holds only in TypeScript.
-    Object.freeze(this);
+    madeHere(this, Decimal);
   }
 
   /**
@@ -37,7 +50,7 @@ export class Decimal {
    * where the text is not such a number, or its scale is not an int32.
    */
   static parse(text: string): Decimal | undefined {
-    const read = NUMBER.exec(text);
+    const read = NUMBER.exec(string(text, "a decimal's text"));
     if (read === null) {
       return undefined;
     }
@@ -55,17 +68,21 @@ export class Decimal {
     return new Decimal(sign === "-" ? -magnitude : magnitude, scale);
   }
 
-  get [Symbol.toStringTag](): string {
-    return tagOf("Decimal");
+  static {
+    tagged(this, "Decimal");
   }
 
   /** The decimal of an integer, at scale 0. */
   static of(value: bigint | number): Decimal {
+    if (typeof value !== "bigint" && typeof value !== "number") {
+      throw new TypeError(`a decimal is made of a bigint or a number, not ${inWords(value)}`);
+    }
     return new Decimal(BigInt(value), 0);
   }
 
   /** -1, 0 or 1 as this denotes a number less than, equal to or greater than `other`'s. */
   compare(other: Decimal): number {
+    decimalArgument(other, "the decimal compared with");
     if (this.signum !== other.signum) {
       return this.signum < other.signum ? -1 : 1;
     }
@@ -84,8 +101,8 @@ export class Decimal {
   }
 
   /** Whether the two are the same value: the same coefficient and the same scale. */
-  equals(other: Decimal): boolean {
-    return this.coefficient === other.coefficient && this.scale === other.scale;
+  equals(other: unknown): boolean {
+    return ofThisCopy(other, Decimal, "Decimal") && this.coefficient === other.coefficient && this.scale === other.scale;
   }
 
   /** -1, 0 or 1 as the number is negative, zero or positive. */
@@ -95,6 +112,7 @@ export class Decimal {
 
   /** Whether this is an integer multiple of `divisor`, which is not zero. */
   isMultipleOf(divisor: Decimal): boolean {
+    decimalArgument(divisor, "the divisor");
     if (this.coefficient === 0n) {
       return true;
     }

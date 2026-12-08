@@ -1,7 +1,11 @@
 // A set of values compared as the value model compares them.
 
-import { keyOf, same } from "./meta.ts";
-import { ofThisCopy, tagOf } from "./copy.ts";
+import { elements } from "./arguments.ts";
+import { Comparison, includesSame, keyOf, same } from "./meta.ts";
+import { madeHere, ofThisCopy, privately, tagged, token } from "./copy.ts";
+
+/** Reads the members a `ValueSet` holds; the class hands it over in its static block. */
+let membersIn: (set: ValueSet<unknown>) => readonly unknown[];
 
 /**
  * A finite set whose members are told apart as the value model tells values apart: +0 and -0 are
@@ -13,32 +17,42 @@ export class ValueSet<E> implements Iterable<E> {
   readonly #members: readonly E[];
   readonly #keys: ReadonlySet<string>;
 
-  private constructor(members: readonly E[], keys: ReadonlySet<string>) {
+  /** Takes what {@link of} made of the values, which nothing else holds. */
+  private constructor(given: typeof token, members: readonly E[], keys: ReadonlySet<string>) {
+    privately(given, "ValueSet", "ValueSet.of");
     this.#members = members;
     this.#keys = keys;
+    madeHere(this, ValueSet);
   }
 
-  /** The set of the values given, each kept the first time it occurs. */
+  /**
+   * The set of the values given, each kept the first time it occurs. An array is read by index as
+   * it holds its elements; any other iterable by its iterator, which is the caller's to give, read
+   * to its end before any value is compared, as a comparison reads each value once.
+   */
   static of<E>(values: Iterable<E>): ValueSet<E> {
+    const given = (Array.isArray(values) ? elements(values, "the values") : [...values]) as readonly E[];
     const members: E[] = [];
     const keys = new Set<string>();
-    for (const value of values) {
+    const comparison = new Comparison();
+    for (const value of given) {
       const key = keyOf(value);
       if (key !== undefined) {
         if (keys.has(key)) {
           continue;
         }
         keys.add(key);
-      } else if (members.some((member) => same(member, value))) {
+      } else if (members.some((member) => comparison.same(member, value))) {
         continue;
       }
       members.push(value);
     }
-    return new ValueSet(Object.freeze(members), keys);
+    return new ValueSet(token, Object.freeze(members), keys);
   }
 
-  get [Symbol.toStringTag](): string {
-    return tagOf("ValueSet");
+  static {
+    tagged(this, "ValueSet");
+    membersIn = (set) => set.#members;
   }
 
   get size(): number {
@@ -48,7 +62,7 @@ export class ValueSet<E> implements Iterable<E> {
   /** Whether `value` is a member. */
   has(value: E): boolean {
     const key = keyOf(value);
-    return key !== undefined ? this.#keys.has(key) : this.#members.some((member) => same(member, value));
+    return key !== undefined ? this.#keys.has(key) : includesSame(this.#members, value);
   }
 
   [Symbol.iterator](): Iterator<E> {
@@ -62,10 +76,15 @@ export class ValueSet<E> implements Iterable<E> {
 
   /** Whether the two sets have the same members. */
   equals(other: unknown): boolean {
-    return ofThisCopy(other, ValueSet, "ValueSet") && other.size === this.size && this.#members.every((member) => other.has(member));
+    return ofThisCopy(this, ValueSet, "ValueSet") && ofThisCopy(other, ValueSet, "ValueSet") && same(this, other);
   }
 
   toJSON(): readonly E[] {
     return this.#members;
   }
+}
+
+/** The members of `set`, in order, read by the class `ValueSet` itself. */
+export function valueSetMembers(set: ValueSet<unknown>): readonly unknown[] {
+  return membersIn(set);
 }

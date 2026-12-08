@@ -7,8 +7,12 @@ import { extname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { test } from "node:test";
 import {
+  Chain,
   Decimal,
+  type Decoder,
+  Field,
   Float,
+  INVALID_FORMAT_DEPTH,
   Instant,
   LocalDate,
   LocalDateTime,
@@ -17,6 +21,7 @@ import {
   Issue,
   Issues,
   JsonNumber,
+  type ListDecoder,
   Messages,
   Path,
   ValueSet,
@@ -27,6 +32,7 @@ import {
   enumOf,
   float,
   issueWire,
+  lazy,
   oneOf,
   failed,
   field,
@@ -34,12 +40,15 @@ import {
   list,
   literal,
   long,
+  messageForm,
   object,
   ok,
   optionalField,
   parse,
+  same,
   string,
   stringify,
+  decoder,
 } from "../src/index.ts";
 
 const CATALOG_JA_TEXT = "raoh.required=必須です";
@@ -229,6 +238,29 @@ test("writes a value of the input model as the JSON text parse reads it back fro
   assert.equal(stringify({ x: 1, y: undefined, z: [2n, -0] }), '{"x":1,"z":[2,-0]}');
   assert.throws(() => stringify(undefined), TypeError);
   assert.throws(() => stringify([NaN]), TypeError);
+  // A value that holds a part in many places writes the part's text once: 20 levels, each holding
+  // the next twice, read the part at the bottom once, and 40 are refused for a text no string
+  // holds, without writing it out.
+  let read = 0;
+  let shared: unknown = new Proxy([1], {
+    getOwnPropertyDescriptor: (target, key) => {
+      read += 1;
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    },
+  });
+  for (let i = 0; i < 40; i += 1) {
+    if (i === 20) {
+      stringify(shared);
+      assert.ok(read < 10, `the bottom read ${read} times`);
+    }
+    shared = [shared, shared];
+  }
+  assert.throws(() => stringify(shared), { name: "RangeError", message: /longer than a string can be/ });
+  // Where a part held twice nests too deep is told by where it is held, in either order.
+  const part = arrays(998);
+  assert.throws(() => stringify([part, [[part]]]), TypeError);
+  assert.throws(() => stringify([[[part]], part]), TypeError);
+  assert.equal(stringify([part, [part]]).length, 2 * 1998 + 5);
 });
 
 test("reads a number JSON.rawJSON made as the number it is written as", () => {
@@ -282,6 +314,14 @@ test("refuses a value another copy of the library made, where it would otherwise
   assert.throws(() => decimal().decode(other.Decimal.of(1)), /another copy of @raoh\/core/);
   // A copy's own values are its own.
   assert.equal(other.stringify(theirs), "[1.50]");
+  // Where a value is only described, one of another copy is named by its class, as a value
+  // outside the model is; and it is compared as itself alone, since this copy runs none of
+  // another copy's methods on what it did not make.
+  const theirDecimal = other.Decimal.of(1);
+  assert.equal(messageForm(theirDecimal), "<Decimal>");
+  assert.equal(list(decoder(() => ok(other.Decimal.of(1)))).unique().decode([1, 2]).issues, undefined);
+  const described = list(decoder(() => ok(theirDecimal))).unique().decode([1, 2]);
+  assert.deepEqual(described.issues?.list[0]?.meta.duplicates, ["Decimal"]);
 });
 
 test("writes only what parse reads back, as the value it was, and refuses what the input model has no place for", () => {
@@ -448,10 +488,317 @@ test("holds every value it makes to what it was made as, whatever plain JavaScri
   assert.deepEqual(issue.meta.allowed, ["a", "b"]);
 });
 
+test("writes the duplicates of records in a message and as JSON, a bigint as the integer it is", () => {
+  // A record is held in metadata as its fields' values, and a record a binding hands over as an object.
+  const records = list(object(field("n", long()))).unique();
+  const issues = records.decode(parse('[{"n": 9007199254740993}, {"n": 9007199254740993}]')).issues;
+  const [duplicate] = issues ?? [];
+  assert.equal(duplicate?.message(), "must not contain duplicates: [[9007199254740993]]");
+  assert.equal(
+    JSON.stringify(issues),
+    '[{"path":"","code":"duplicate_element","messageKey":"duplicate_element","message":"must not contain duplicates: [[9007199254740993]]","meta":{"duplicates":[[9007199254740993]]}}]',
+  );
+  const handed = new Issue("duplicate_element", { meta: { duplicates: [{ n: 9007199254740993n }] } });
+  assert.equal(handed.message(), "must not contain duplicates: [{n: 9007199254740993}]");
+  assert.match(JSON.stringify(handed), /"meta":\{"duplicates":\[\{"n":9007199254740993\}\]\}/);
+});
+
+test("writes any value in a message by what it holds, and says where it stopped", () => {
+  const cycle: unknown[] = [1];
+  cycle.push(cycle);
+  let deep: unknown = 0;
+  for (let i = 0; i < 20; i += 1) {
+    deep = [deep];
+  }
+  class Point {
+    readonly x = 1;
+    readonly y = 2;
+  }
+  const bare = Object.create(null) as Record<string, unknown>;
+  bare.a = 1;
+
+  assert.equal(messageForm(2n ** 70n), "1180591620717411303424");
+  assert.equal(messageForm({ a: 1n, b: [Decimal.parse("1.50")] }), "{a: 1, b: [1.50]}");
+  assert.equal(messageForm(new Map<unknown, unknown>([["k", 1n], [2n, "v"]])), "{k: 1, 2: v}");
+  assert.equal(messageForm(new Set([1, 2])), "[1, 2]");
+  assert.equal(messageForm(new Point()), "<Point>");
+  assert.equal(messageForm(bare), "{a: 1}");
+  assert.equal(messageForm(LocalDate.parse("2026-12-07")), "2026-12-07");
+  assert.equal(messageForm(cycle), "[1, <cycle>]");
+  assert.equal(messageForm(deep), `${"[".repeat(16)}…${"]".repeat(16)}`);
+  assert.equal(messageForm(() => 1), "<function>");
+  assert.equal(messageForm(Symbol("s")), "<symbol>");
+  assert.equal(messageForm(new Date(0)), "<Date>");
+  assert.equal(messageForm(undefined), "undefined");
+  const many = messageForm(Array.from({ length: 2000 }, (_, i) => i));
+  assert.ok(many.endsWith(", 998, …]"), many.slice(-20));
+});
+
+test("reads a value by what it holds, and runs none of the program's code to read it", () => {
+  let ran = 0;
+  const run = (): never => {
+    ran += 1;
+    throw new Error("the program's code ran");
+  };
+  // Every way a value can make reading it run code: a getter of its own, a method the library
+  // would otherwise call by its name, a computed tag, a subclass's override of Map or Decimal.
+  // An `equals` is what the program says its values mean, which comparing asks (see the test of
+  // comparison); none of these is asked of what is only read.
+  class Computed {
+    readonly x = 1;
+    toString(): string {
+      return run();
+    }
+    toJSON(): unknown {
+      return run();
+    }
+    [Symbol.iterator](): Iterator<unknown> {
+      return run();
+    }
+  }
+  const getter = Object.defineProperty({ x: 1 }, "y", { get: run, enumerable: true });
+  const element = Object.defineProperty([1, 2], 1, { get: run, enumerable: true });
+  class Tagged {
+    get [Symbol.toStringTag](): string {
+      return run();
+    }
+  }
+  class Entries extends Map<string, unknown> {
+    override get(): unknown {
+      return run();
+    }
+    override entries(): MapIterator<[string, unknown]> {
+      return run();
+    }
+  }
+  class Wider extends Decimal {
+    override toString(): string {
+      return run();
+    }
+  }
+
+  // A message writes what each holds, and names what is no value of the model.
+  assert.equal(messageForm(new Computed()), "<Computed>");
+  assert.equal(messageForm(getter), "{x: 1, y: <getter>}");
+  assert.equal(messageForm(element), "[1, <getter>]");
+  assert.equal(messageForm(new Tagged()), "<Tagged>");
+  assert.equal(messageForm(new Entries([["a", 1]])), "{a: 1}");
+  assert.equal(messageForm(new Wider(1n, 0)), "<Wider>");
+
+  // A decoder reads the same, and refuses what it cannot read without running code.
+  const pair = object(field("x", int()), field("y", int()));
+  assert.throws(() => pair.decode(getter), { name: "TypeError", message: /member "y" is a getter/ });
+  assert.throws(() => list(int()).decode(element), { name: "TypeError", message: /element at 1 is a getter/ });
+  assert.throws(() => pair.decode(new Tagged()), TypeError);
+  assert.throws(() => decimal().decode(new Wider(1n, 0)), TypeError);
+  assert.deepEqual(dict(int()).decode(new Entries([["a", 1]])).value, new Map([["a", 1]]));
+  assert.deepEqual(object(field("x", int())).decode(new Computed()).value, [1]);
+
+  // An issue admits only values of the model, and holds a copy of each.
+  const refused: [string, unknown, RegExp][] = [
+    ["a Date", new Date(0), /a Date, which an issue's metadata does not hold/],
+    ["a function", () => 1, /a function/],
+    ["a getter", getter, /y is a getter/],
+    ["a computed tag", new Tagged(), /a Tagged/],
+    ["a subclass of Decimal", new Wider(1n, 0), /a Wider/],
+    ["an instance of a class of the program's", new Computed(), /a Computed/],
+  ];
+  for (const [what, value, message] of refused) {
+    assert.throws(() => new Issue("custom", { meta: { value } }), { name: "TypeError", message }, what);
+  }
+  const held = new Issue("custom", { meta: { map: new Entries([["a", 1]]) } });
+  assert.equal(held.message(Messages.english.withOverrides({ custom: "{map}" })), "{a: 1}");
+  assert.equal(JSON.stringify(held.toJSON().meta), '{"map":{"a":1}}');
+
+  // What a decoder made and puts in an issue is held as it is where it is data, and by its name
+  // where it is not.
+  const at = new Date(0);
+  const stamps = list(decoder(() => ok(at))).unique();
+  assert.equal(stamps.decode([1, 2]).issues?.list[0]?.message(), "must not contain duplicates: [Date]");
+  const point = new Computed();
+  const points = list(decoder(() => ok(point))).unique();
+  assert.equal(points.decode([1, 2]).issues?.list[0]?.message(), "must not contain duplicates: [Computed]");
+  // An instance of a class with no `equals` is the same as itself alone.
+  assert.equal(same(new Computed(), new Computed()), false);
+  assert.equal(same(new Tagged(), new Tagged()), false);
+
+  assert.equal(ran, 0);
+});
+
+test("refuses metadata that holds itself when the issue is made, whatever holds it", () => {
+  const record: Record<string, unknown> = {};
+  record.self = record;
+  const map = new Map<string, unknown>();
+  map.set("self", map);
+  const set = new Set<unknown>();
+  set.add(set);
+  for (const value of [record, map, set]) {
+    assert.throws(() => new Issue("custom", { meta: { value } }), { name: "TypeError", message: /holds itself/ });
+  }
+  // A value held twice is no cycle.
+  const shared = [1];
+  assert.deepEqual(new Issue("custom", { meta: { both: [shared, shared] } }).meta.both, [[1], [1]]);
+});
+
+test("describes what a decoder gave only in text, whatever names the program gave it", () => {
+  // A class's name is the program's, and a JavaScript string can hold an unpaired surrogate,
+  // which no issue can: the decoder still refuses with an issue, and the issue is written as JSON
+  // that reads back.
+  class Point {}
+  Object.defineProperty(Point, "name", { value: "P\ud800" });
+  // Its tag keeps it from being read as a record.
+  Object.defineProperty(Point.prototype, Symbol.toStringTag, { value: "Point" });
+  const point = new Point();
+  const record: Record<string, unknown> = {};
+  Object.defineProperty(record, "\udc00", { value: 1, enumerable: true });
+  const cases: [unknown, unknown][] = [
+    [point, "Object"],
+    ["a\ud800", "string with an unpaired surrogate"],
+    [record, "Object with a member name that is no text"],
+  ];
+  for (const [given, named] of cases) {
+    const read = list(int().map(() => given)).unique().decode([1, 2]);
+    assert.deepEqual(read.issues?.list[0]?.meta.duplicates, [named]);
+    const written = JSON.stringify(read.issues);
+    assert.ok(written.isWellFormed() && !/\\ud[89a-f]/i.test(written), written);
+    assert.doesNotThrow(() => parse(written));
+  }
+});
+
+test("refuses, where it is given, a string no issue can hold", () => {
+  const lone = "\ud800";
+  const refused: [string, () => unknown][] = [
+    ["an issue's code", () => new Issue(lone)],
+    ["an issue's message", () => new Issue("custom", { message: lone })],
+    ["metadata", () => new Issue("custom", { meta: { value: [lone] } })],
+    ["a metadata member name", () => new Issue("custom", { meta: { [lone]: 1 } })],
+    ["a field name", () => field(lone, int())],
+    ["a symbol", () => enumOf(["a", lone])],
+    ["the literal", () => literal(lone)],
+    ["a variant name", () => discriminate("kind", { [lone]: int() })],
+    ["an allowed string", () => string().oneOf([lone])],
+    ["the prefix", () => string().startsWith(lone)],
+    ["the pattern", () => string().pattern(lone)],
+    ["a message", () => string().nonBlank(lone)],
+    ["a message of a choice", () => literal("a", { message: lone })],
+    ["a path segment", () => Path.of(lone)],
+    ["a template", () => Messages.empty().withOverrides({ required: lone })],
+  ];
+  for (const [what, make] of refused) {
+    assert.throws(make, TypeError, what);
+  }
+});
+
 test("refuses, when it is made, a value its type does not hold", () => {
   assert.throws(() => new Float(1, 16 as never), RangeError);
   assert.throws(() => new Decimal(1 as never, 0), TypeError);
-  assert.throws(() => new JsonNumber(1 as never), SyntaxError);
+  assert.throws(() => new JsonNumber(1 as never), TypeError);
+  assert.throws(() => new JsonNumber("1."), SyntaxError);
   assert.throws(() => new Issue(1 as never), TypeError);
   assert.throws(() => new Issues([{ code: "required" } as never]), TypeError);
+});
+
+/** `levels` arrays, each holding the next, around an empty one. */
+function arrays(levels: number): unknown {
+  let value: unknown = [];
+  for (let i = 0; i < levels; i += 1) {
+    value = [value];
+  }
+  return value;
+}
+
+test("reads through lazy a value nested as deep as parse reads, and gives an issue below that rather than overflow", () => {
+  const tree: ListDecoder<unknown> = list(lazy(() => tree));
+  // The deepest array parse reads is 999 segments down; a value handed over may be one level deeper.
+  assert.equal(tree.decode(arrays(1000)).issues, undefined);
+  const past = tree.decode(arrays(5000)).issues?.list;
+  assert.equal(past?.length, 1);
+  assert.equal(past?.[0]?.messageKey, INVALID_FORMAT_DEPTH);
+  assert.equal(past?.[0]?.path.segments().length, 1001);
+  assert.equal(past?.[0]?.message(), "nested more than 1000 levels deep");
+
+  // Every decoder a level passes through costs the stack one call, and an issue made at the bottom
+  // has the room it needs there.
+  const any: Decoder<unknown> = oneOf(
+    int(),
+    list(lazy(() => any)).minSize(0).map((v) => v),
+    object(field("a", lazy(() => any))).nullable(),
+  );
+  let mixed: unknown = 1;
+  for (let i = 0; i < 1000; i += 1) {
+    mixed = i % 2 === 0 ? [mixed] : { a: mixed };
+  }
+  assert.equal(any.decode(mixed).issues, undefined);
+  let failing: unknown = "x";
+  for (let i = 0; i < 1000; i += 1) {
+    failing = [failing];
+  }
+  assert.equal(tree.decode(failing).issues?.list[0]?.path.segments().length, 1000);
+
+  // What an issue says of a value is said as deep as decoding reads, and each shared part once.
+  const deep = tree.contains(arrays(5000) as unknown[]).decode([]).issues?.list[0];
+  assert.equal(deep?.code, "missing_element");
+  let shared: unknown = [];
+  for (let i = 0; i < 40; i += 1) {
+    shared = [shared, shared];
+  }
+  assert.equal(tree.contains(shared as unknown[]).decode([]).issues?.list[0]?.code, "missing_element");
+
+  // A lazy decoder that reads its input again where it is, reading nothing below it, never ends.
+  const loop: Decoder<unknown> = oneOf(int(), lazy(() => loop));
+  assert.throws(() => loop.decode("x"), { name: "TypeError", message: /within itself/ });
+  assert.equal(lazy(() => lazy(() => int())).decode(1).issues, undefined);
+  assert.throws(() => lazy(1 as never), TypeError);
+  // The same input at another path of the same depth is read on; at a path equal to its own, made
+  // anew, it would never end, and is refused there.
+  const elsewhere: Decoder<unknown> = lazy(() => decoder((input, path) => elsewhere.decodeAt(input, path.isRoot ? Path.of("a") : Path.parse("/b"))));
+  assert.throws(() => elsewhere.decode(1), { name: "TypeError", message: /at \/b within itself/ });
+
+  // A throw from the function keeps nothing, and the next use asks it again; a function that uses
+  // the decoder it is making is refused.
+  let asked = 0;
+  const once = lazy(() => {
+    asked += 1;
+    if (asked === 1) {
+      throw new RangeError("not yet");
+    }
+    return int();
+  });
+  assert.throws(() => once.decode(1), { name: "RangeError" });
+  assert.equal(once.decode(1).issues, undefined);
+  const unmade = lazy((): Decoder<number> => {
+    throw new RangeError("never");
+  });
+  assert.throws(() => unmade.decode(1), { name: "RangeError" });
+  assert.throws(() => unmade.decode(1), { name: "RangeError" });
+  const making: Decoder<number> = lazy(() => (making.decode(1), int()));
+  assert.throws(() => making.decode(1), { name: "TypeError", message: /it is making/ });
+
+  // A decoder of the program's that reads each part with decode starts each at the root, and the
+  // lazy decoder holding it still counts how deep the part is in the whole: 5000 levels give the
+  // issue rather than overflow.
+  const parts: Decoder<unknown> = lazy(() =>
+    decoder((input) => {
+      if (!Array.isArray(input)) {
+        return ok(input);
+      }
+      const read = parts.decode(input[0]);
+      return read.issues === undefined ? ok([read.value]) : read;
+    }));
+  assert.equal(parts.decode(arrays(5000)).issues?.list[0]?.messageKey, INVALID_FORMAT_DEPTH);
+});
+
+test("calls a decoder's own decodeAt and a field's own readAt where its class has one", () => {
+  class Shouting extends Chain<string> {
+    override decodeAt(): ReturnType<Decoder<string>["decodeAt"]> {
+      return ok("X");
+    }
+  }
+  class Fixed extends Field<number> {
+    override readAt(): ReturnType<Field<number>["readAt"]> {
+      return ok(7);
+    }
+  }
+  assert.deepEqual(list(new Shouting(() => ok("a"))).nullable().decode(["a"]).value, ["X"]);
+  assert.deepEqual(object(new Fixed("n", () => ok(0))).decode({}).value, [7]);
 });

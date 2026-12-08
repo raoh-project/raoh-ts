@@ -116,12 +116,137 @@ metadata value is written as the Raoh Specification observes it
 | int32, int64 | a number, all its digits |
 | float32, float64 | its canonical decimal as a number (`0.1` for the float32 nearest 0.1, `1.0E7`), or `{"float": "-0"}`, `{"float": "NaN"}`, `{"float": "+Infinity"}`, `{"float": "-Infinity"}` |
 | decimal | a string, at its scale (`"1.50"`, `"1E+3"`) |
-| list | an array |
+| list, set | an array |
+| map, record | an object |
+| temporal | its text |
 | the candidates of `one_of_failed` | an array of `{candidate, issues}`, each issue `{path, code, message, meta}` with no `messageKey`, as the specification observes the issues type |
 
 No number is rounded on the way out: an int64 beyond 2⁵³ is written with all its digits through
 `JSON.rawJSON`. On an engine that has no `JSON.rawJSON`, a number that a JavaScript number would
 change makes `JSON.stringify` throw a `RangeError`, rather than write another number.
+
+An issue's metadata holds values of the value model — null, booleans, strings, numbers, bigints,
+`Float`, `Decimal`, `JsonNumber`, the temporal values, the issues of a `one_of_failed` — and
+lists, sets, maps and records of them. A record is a plain object, and a map is a `Map` of text
+keys, as the specification's map is from strings. An issue holds a copy of its own, made when it
+is made, which nothing can change: a list as a frozen array, a set as a `ValueSet`, and a map or a
+record as a frozen plain object. It refuses with a `TypeError` anything else: a function, a
+`Date`, an instance of a class of the program's, an object with a getter, a `Map` with a key that
+is not text, a list with a hole, a value of this library's classes that their constructor did not
+make, a value that holds itself, and a string or a member name with an unpaired surrogate.
+
+Whatever an issue holds, its JSON can be written. The specification sets no bound, and this
+library sets one of its own: the metadata of an issue, as its JSON writes it, nests at most 1000
+levels and writes at most 1,000,000 values. That is counted over the whole value, the metadata of
+other issues it is made of included, and a value held in many places is counted at each, since the
+JSON writes it at each. A float JSON cannot carry as a number, such as NaN, is counted as the
+object its JSON writes, `{"float": "NaN"}`. A metadata value past either is refused when the issue
+is made.
+
+What a decoder decoded and puts in an issue, as `unique()` puts the duplicates and `oneOf` the
+candidates' issues, is held as it is where it is such a value, and named where it is not, since a
+function given to the decoder may have made it anything: a value outside the model by its class
+(`Date`, `Point`); a list, set, map or record that holds itself, or is part of one that does, by
+its class, from wherever it is reached; and a list, set, map or record whose JSON would write more
+than 1,000,000 values, by its class, whatever order its parts are in. An issue's metadata is a
+record still: where the record a decoder makes would go past the bound, each of its members that
+holds values is named. A value whose JSON would nest past 1000 levels is held from the top to half of them,
+and what nests below is named: so the candidates of a `one_of_failed` keep the issues found first,
+and an issue made of such a value, as the next `one_of_failed` up is, nests past the bound again
+only after as many levels more. The same value is described the same way in whatever order its
+parts are read. A set some member of which is named is held as a list, since two members named
+alike are still two. A decoder's issue is made whatever the input.
+
+What a decoder is configured with is read once, where the decoder is made. A value it compares
+with, as `contains` and `containsAll` do, is fixed twice over there: once as `same` compares it,
+and once as the decoder's `metaValue` says it in an issue, which is handed the value itself. The
+first fixes both what the value holds and how each part is compared: each list, set, map and record
+of the model in it is copied, once however many times it is held, and each value outside the model
+is kept with the way it is compared, by its `equals` or as itself alone. So a list compared as
+itself alone for holding itself is compared so even after it no longer holds itself. Allowed values, bounds and variants are refused there where an issue would refuse them.
+
+An issue holds only text, as JSON and every Raoh read it, and a JavaScript string can hold an
+unpaired surrogate. So whatever a caller configures that an issue may come to say — a field name,
+a symbol, a literal, a variant name, an allowed string, a prefix, a pattern, a message, a path
+segment, a template — is refused with a `TypeError` where it is given, not where an input first
+makes an issue of it. A name the program gave a class is used to name a value only where it is
+text, and otherwise the value is named `Object`.
+
+Reading a value runs none of the program's code. A decoder, an issue, a message and the JSON read
+an object by its own properties that hold values, an array by its indexes, a `Map` and a `Set` by
+what `Map` and `Set` hold, and this library's values through its own classes. A `Map` and a `Set`
+are told by what JavaScript holds them with, not by their prototype, so an object made with
+`Object.create(Map.prototype)` is no map. A value of this library's classes is one only where its
+own constructor made it: each constructor records its own class, so `Reflect.construct(Decimal,
+args, Issues)` makes neither a decimal nor issues. A constructor that takes what only the library may hand it refuses
+any other caller, `Reflect.construct` included: `Path`, `ValueSet` and `Messages` are made through
+their static methods, the temporal values by parsing. A member that is a getter is refused where a
+decoder reads it, and a `toString`, `toJSON` or iterator the program defines is never called. What
+reads a string, such as `Path.parse`, `Decimal.parse`, `decodeJson` and the `JsonNumber`
+constructor, refuses anything else with a `TypeError` before it asks it for anything. What a
+program configures the library with is read the same way, whatever type TypeScript gives the
+parameter: an array of allowed values, symbols, known fields, required elements, issues or path
+segments by its indexes, so its `map` and iterator are never called, and an object of options, an
+issue's init, a property of an encoder and the overrides of a catalogue by the properties it holds.
+An element, option or member that is a getter, and an array that is no array, are refused with a
+`TypeError` where they are given. So is a function that is none, and a decoder, a field, an encoder
+or a message resolver that lacks a method it is asked for or has a getter in its place: each method
+is read as a value, once, and only called. A function is called as the language calls one, never
+through its own `call`, `apply` or `bind`, which it may hold as anything. A path, an issue or a decimal handed to a method that
+takes one is refused unless this copy of the library made it, before anything of it is read.
+`ValueSet.of` reads an iterable that is no array by its iterator, which is what it takes. A list
+decoder's `metaValue` reads each list by its indexes too, so what an issue says of a required
+element is what was compared, and a list held in many places is said once for each decoder that
+says it. Every decoder whose values hold what other decoders gave says them as those decoders do: a
+map by its value decoder, an object's values by their fields, a set by its element decoder, and a
+`refine`, a `strict` object, `nullable`, `withDefault` and `recover` as the decoder they wrap; a
+check keeps the class of the decoder it is added to, and so how it says its values. `map`,
+`flatMap`, `oneOf` and the discriminated unions give a value no one decoder gave, and say it as it
+is. One `metaValue` called from outside any other is one saying, which every `metaValue` it
+reaches is part of: a class of the program's that extends a list decoder and calls
+`super.metaValue`, and the decoders within a `lazy` one, so that what is shared is said once and a
+lazy decoder says no deeper than it reads. A `metaValue` of the program's, the `says` of a `Field`
+it makes and the function it gives `lazy` are the program's code, and what a saying gives them is
+theirs to change, as are the lists they make: every `metaValue` they call, `super.metaValue`
+included, says its value anew, asks anew whether a list has a hole, and keeps nothing of either,
+so the time they take on a value that shares its parts is theirs to bound.
+What they give is kept as what the decoder said, wherever the part is held again. A `Proxy` is what
+JavaScript leaves no way around: it is read through its traps.
+
+Comparing is another question: what the program's values mean is the program's to say. `same`,
+and so `unique`, `contains`, `containsAll` and `ValueSet`, compares two values of the model as the
+model does, a set by its members each counted once and a map by its members in any order, and a
+value outside it by the `equals` its class has, or as itself alone where it has none; a getter
+named `equals` is no such method, and is not run. A comparison reads each value it is given once,
+as it is then, into a frozen copy of its own, as `contains` fixes its element, and compares the
+copies; so what it finds holds whatever runs before it is done, and `unique`, `containsAll` and
+`ValueSet.of` read every value before they compare any. Within one comparison two values compared once
+are not compared again, whatever the answer, an `equals` asked once a pair. So values of the model
+that share their parts are compared in time that grows with the parts, not with the places they
+are held. The answer for a pair is kept for that comparison alone, so `unique` over many values
+keeps no answer for each pair of them. An `equals` is the program's code, which may make values of
+its own and change them: a `same` it asks is a comparison of its own, which uses nothing the one
+that asked it found and keeps nothing for it, so the time an `equals` that compares its parts
+with `same` takes on values that share them is its own to bound. A list,
+set, map or record that holds itself or nests deeper than 1000 is outside the model, so a
+comparison always ends. Whether a value is in the model is told from the whole of what it holds,
+read once, so it does not depend on what was compared before it. A value that carries the name of one of this library's classes and that
+no constructor of this copy made, one of another copy included, is the same as itself alone: the
+library runs its own methods only on what it made.
+
+That is the one place the library runs code of the program's, and it relies on the contract an
+`equals` keeps in Java: reflexive, symmetric and transitive, the same answer for values that have
+not changed, an end, and no change to anything. `same` is an equivalence, and ends, wherever the
+`equals` it asks keep it. A value of the program's that a decoder compares with is the program's
+to keep as it was.
+
+A message writes each metadata value in its message form, which `messageForm` gives: the
+specification's forms for the types that have one, and for the values of the others that metadata
+holds a bigint in decimal, a set as a list, a map as `{key: value}` and a record as
+`{name: value}`. It answers for any value: one that is no value of the model is written by its
+name (`<Date>`, `<Point>`, `<function>`), a getter as `<getter>`, a value held in itself as
+`<cycle>`, and a value deeper than 16 or past the first 1000 a message writes as `…`, where it also
+stops reading.
 
 ## Combining decoders
 
@@ -149,6 +274,37 @@ union of the variants'. `oneOf(a, b)` gives the first candidate that succeeds. `
 `literal`, `list`, `dict`, `optionalField`, `optionalNullableField`, `flat`, `nullable`,
 `withDefault` and `recover` are as the specification describes them.
 
+A decoder that holds itself, for an input that nests without a fixed depth, is made with `lazy`,
+which asks for the decoder it reads with the first time it is used:
+
+```ts
+type Category = [string, Category[]];
+const category: Decoder<Category> = object(field("name", string()), field("children", list(lazy(() => category))));
+```
+
+Such a decoder reads the input one call within another, so `lazy` bounds how deep it reads as
+`parse` bounds the text it reads: a value it reaches more than 1000 levels down gives
+`invalid_format` there, under the message key `invalid_format.depth` (`INVALID_FORMAT_DEPTH`), and
+says no more of it, so the stack does not overflow. How deep a value is counts through every
+`decode` a decoder of the program's calls within it to read a part, which starts a path of its own
+at the root: such a part is a level below the lazy decoder that reads its whole, however it was
+read. Each of this library's decoders a level of the
+input passes through costs the stack one call, a decoder of a class of the program's that defines
+its own `decodeAt` two. With Node's default stack, each decoder made of a few of them a level that
+the tests read reads 1000 levels before it is compiled and leaves room for a thousand calls of its
+caller's. That is what was measured of those decoders, not a bound on the stack: what the bound
+holds is the depth of the input, and how much stack a level costs depends on the decoders that
+read it. A recursion written without `lazy`, as a function given to `decoder` that calls the
+decoder again, has no such bound. A lazy decoder that reads its input again at the same path
+within itself, reading nothing below it, would never end, and is refused with a `TypeError` where
+it does; a path is the same as another that writes the same pointer, however each was made. Two
+decodes begun one within the other are told apart by what they read, not by their paths: one
+begun at the root of the input the other is reading there is a read of that input within itself. Where the function given to `lazy` throws, so does the use that asked for its decoder, and
+the next use asks again; a function that uses the decoder it is making is refused with a
+`TypeError`. What
+an issue says of a value, as `contains` says the element it is to find, is said through a lazy
+decoder as deep as decoding reads, and below that the value is named.
+
 ## Input
 
 A decoder reads the input model of the specification: what a JSON text denotes, with every number
@@ -158,18 +314,30 @@ number a `JsonNumber` holding its lexeme and every object a `Map` holding its me
 A decoder also reads what an application already has: plain objects, arrays, strings, booleans,
 `null`, and numbers as JavaScript `number` or `bigint`, as a `Decimal`, which is read at its scale,
 or as `JSON.rawJSON` makes them, which keeps their text. `undefined` is an absent value. An object is a `Map` of string keys, or an object
-whose data are its own properties. What the input model has no place for — a string holding an
+`Object.prototype.toString` calls `Object`: a plain object, or an instance of a class of the
+program's that gives itself no other name with `Symbol.toStringTag`. One whose tag a getter
+computes is refused, since naming it would run the getter. What the input model has no place for — a string holding an
 unpaired surrogate, an array with a hole, a `Date`, a `Set`, a `String` object — is refused with a
 `TypeError` rather than read as some other value. Such a
 number has already been converted, so a decoder reads the number it is, not the text it was:
 `1.50` read by `JSON.parse` is 1.5, and `decimal()` gives it with scale 1; an integer beyond 2⁵³
 has already been rounded. Read the text with `parse` where that matters.
 
+A value that holds one part in many places denotes the JSON text with the part written at each,
+and a decoder reads it as it would that text: the part once at each place, with each place's
+issues at its own path. So decoding it takes as long as decoding the text would, and a value of a
+few objects, each holding the one below twice, denotes a text, and gives issues, that grow twice
+over with each level. `parse` never makes such a value; one the application builds is read as
+what it denotes.
+
 `stringify(value)` writes a value of the input model back as JSON text, reading it by the same
 rule, so that whatever it writes `parse` reads back as the value it was:
 each number as its lexeme and each object's members in order. It is how a value is handed on to
 something that reads JSON text, without a number rounded or a member moved, which
-`JSON.stringify` does to a `Map` and to an object's integer-like member names.
+`JSON.stringify` does to a `Map` and to an object's integer-like member names. An array or object
+held in many places is written once and its text used wherever it is held, so a value that shares
+its parts is written in time that grows with its parts and its text; one whose text is longer than
+a string can be is refused with a `RangeError`.
 
 The values a decoder gives are a `number` for `int`, `float` and `double`, a `bigint` for `long`, a
 `Decimal` (a coefficient and a scale) for `decimal`, a `ValueSet` for `toSet`, which tells +0 from

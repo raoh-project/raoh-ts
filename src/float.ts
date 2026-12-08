@@ -1,7 +1,8 @@
 // IEEE 754 binary32 and binary64 values as the Raoh Specification reads and writes them.
 
 import { JsonNumber } from "./input.ts";
-import { tagOf } from "./copy.ts";
+import { madeHere, tagged } from "./copy.ts";
+import { aNameOf } from "./data.ts";
 
 /** The width of a float: binary32 or binary64. */
 export type Width = 32 | 64;
@@ -30,19 +31,19 @@ export class Float {
 
   constructor(value: number, width: Width) {
     if (typeof value !== "number") {
-      throw new TypeError(`a float's value is a number, not ${String(value)}`);
+      throw new TypeError(`a float's value is a number, not ${aNameOf(value)}`);
     }
     if (width !== 32 && width !== 64) {
-      throw new RangeError(`a float is 32 or 64 bits wide, not ${String(width)}`);
+      throw new RangeError(`a float is 32 or 64 bits wide, not ${typeof width === "number" ? width : aNameOf(width)}`);
     }
     this.value = width === 32 ? Math.fround(value) : value;
     this.width = width;
     // A value, so that no one holding it can make it another: readonly holds only in TypeScript.
-    Object.freeze(this);
+    madeHere(this, Float);
   }
 
-  get [Symbol.toStringTag](): string {
-    return tagOf("Float");
+  static {
+    tagged(this, "Float");
   }
 
   valueOf(): number {
@@ -66,11 +67,17 @@ export class Float {
  * `{"float": "-Infinity"}`, where JSON cannot carry it.
  */
 export function floatJson(value: number, width: Width): JsonNumber | { float: string } {
-  if (Number.isNaN(value)) return { float: "NaN" };
-  if (value === Infinity) return { float: "+Infinity" };
-  if (value === -Infinity) return { float: "-Infinity" };
-  if (Object.is(value, -0)) return { float: "-0" };
-  return new JsonNumber(value === 0 ? "0" : floatMessageForm(value, width));
+  const tag = floatTag(value);
+  return tag !== undefined ? { float: tag } : new JsonNumber(value === 0 ? "0" : floatMessageForm(value, width));
+}
+
+/** The tag {@link floatJson} writes a float as, where JSON cannot carry it as a number. */
+export function floatTag(value: number): string | undefined {
+  if (Number.isNaN(value)) return "NaN";
+  if (value === Infinity) return "+Infinity";
+  if (value === -Infinity) return "-Infinity";
+  if (Object.is(value, -0)) return "-0";
+  return undefined;
 }
 
 /**

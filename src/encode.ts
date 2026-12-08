@@ -1,5 +1,8 @@
 // Encoders: writing a value as JSON.
 
+import { func, option, text, withMethods } from "./arguments.ts";
+import { boundTo, inWords, inheritedProperty } from "./data.ts";
+
 /** A value JSON can carry. */
 export type Json = null | boolean | number | string | readonly Json[] | { readonly [member: string]: Json };
 
@@ -19,9 +22,21 @@ export interface Property<T> {
   write(value: T): Json;
 }
 
+/**
+ * How `encoder` writes, read once where it is given, as the object encoder reads a property: an
+ * encoder changed afterwards changes nothing it writes.
+ */
+function writerOf<P>(encoder: Encoder<P>): (value: P) => Json {
+  const encode = inheritedProperty(withMethods(encoder, "an encoder", "encode"), "encode") as Encoder<P>["encode"];
+  return boundTo(encode, encoder);
+}
+
 /** A member `name` holding what `encoder` writes of what `getter` reads of the value. */
 export function property<T, P>(name: string, getter: (value: T) => P, encoder: Encoder<P>): Property<T> {
-  return { name, write: (value) => encoder.encode(getter(value)) };
+  const given = text(name, "a property name");
+  const read = func<(value: T) => P>(getter, `the getter of ${given}`);
+  const write = writerOf(encoder);
+  return { name: given, write: (value) => write(read(value)) };
 }
 
 /**
@@ -34,11 +49,14 @@ export function propertyWithDefault<T, P>(
   encoder: Encoder<P>,
   fallback: P,
 ): Property<T> {
+  const given = text(name, "a property name");
+  const read = func<(value: T) => P | null | undefined>(getter, `the getter of ${given}`);
+  const write = writerOf(encoder);
   return {
-    name,
+    name: given,
     write: (value) => {
-      const read = getter(value);
-      return encoder.encode(read === null || read === undefined ? fallback : read);
+      const got = read(value);
+      return write(got === null || got === undefined ? fallback : got);
     },
   };
 }
@@ -49,18 +67,27 @@ export function propertyWithDefault<T, P>(
  * @throws {RangeError} where two properties write the same member
  */
 export function object<T>(...properties: readonly Property<T>[]): Encoder<T> {
+  // Each property's name and writer are read once, here: changing a property afterwards changes
+  // nothing the encoder writes.
+  const fixed: (readonly [string, (value: T) => Json])[] = [];
   const names = new Set<string>();
-  for (const { name } of properties) {
+  for (const p of properties) {
+    const name = text(option(p, "name", "a property"), "a property name");
     if (names.has(name)) {
       throw new RangeError(`two properties write the member ${JSON.stringify(name)}`);
     }
     names.add(name);
+    const write = option(p, "write", "a property");
+    if (typeof write !== "function") {
+      throw new TypeError(`the property ${name} writes with a function, not ${inWords(write)}`);
+    }
+    fixed.push([name, boundTo(write as (value: T) => Json, p)]);
   }
   return {
     encode: (value) => {
       const out: Record<string, Json> = {};
-      for (const p of properties) {
-        Object.defineProperty(out, p.name, { value: p.write(value), enumerable: true, writable: true, configurable: true });
+      for (const [name, write] of fixed) {
+        Object.defineProperty(out, name, { value: write(value), enumerable: true, writable: true, configurable: true });
       }
       return out;
     },
