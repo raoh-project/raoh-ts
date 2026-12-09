@@ -184,6 +184,39 @@ test("writes a path and a message in a line as text from the input cannot change
   assert.equal(issue.path.toString(), `/${raw.replace("~", "~0")}`);
 });
 
+test("quotes text from the input in an exception's message, read back up to the closing double quote", () => {
+  const messageOf = (run: () => unknown): string => {
+    try {
+      run();
+    } catch (e) {
+      return (e as Error).message;
+    }
+    throw new Error("nothing was thrown");
+  };
+  const name = "a\"\n\u202e";
+  const named = String.raw`"a\"\n\u{202e}"`;
+
+  assert.equal(messageOf(() => parse(String.raw`{"a\"\n\u202e": 1, "a\"\n\u202e": 2}`)), `not JSON: the member ${named} twice at 32`);
+  assert.equal(messageOf(() => parse("\u202e")), String.raw`not JSON: "\u{202e}" at 0`);
+  // A character is quoted whole, never by half of a surrogate pair.
+  assert.equal(messageOf(() => parse("[\u{1f600}]")), "not JSON: \"\u{1f600}\" at 1");
+  assert.equal(
+    messageOf(() => string().decode(`${name}\ud800`)),
+    String.raw`"a\"\n\u{202e}\u{d800}" holds an unpaired surrogate, and is no string of the input model`,
+  );
+  const getter = Object.defineProperty({}, name, { enumerable: true, get: () => 1 });
+  const refusal = `the member ${named} is a getter, which is code and no value of the input model`;
+  assert.equal(messageOf(() => object(field(name, int())).decode(getter)), refusal);
+  assert.equal(messageOf(() => dict(int()).decode(getter)), refusal);
+  // Raw JSON holds no line feed but in a string's escape, which is a backslash and an n.
+  const raw = (JSON as unknown as { rawJSON(text: string): unknown }).rawJSON;
+  assert.equal(
+    messageOf(() => string().decode(raw(String.raw`"a\"\n` + "\u202e\""))),
+    String.raw`raw JSON "\"a\\\"\\n\u{202e}\"" is not a number, and only a number is read from raw JSON`,
+  );
+  assert.equal(messageOf(() => new JsonNumber(name)), `${named} is not a JSON number`);
+});
+
 test("writes an issue as JSON whatever its metadata holds, every number as the number it is", () => {
   const [long_] = long().min(10n).decode(1n).issues ?? [];
   const [big] = long().max(9007199254740992n).decode(parse("9007199254740993")).issues ?? [];
@@ -232,7 +265,10 @@ test("on an engine without JSON.rawJSON, writes a number as a JavaScript number 
   delete json.rawJSON;
   try {
     assert.equal(JSON.stringify(parse("[1, 0.1, 1.0E7, 1.50]")), "[1,0.1,10000000,1.5]");
-    assert.throws(() => JSON.stringify(parse("9007199254740993")), RangeError);
+    assert.throws(() => JSON.stringify(parse("9007199254740993")), {
+      name: "RangeError",
+      message: "\"9007199254740993\" cannot be written as a JavaScript number, and this engine has no JSON.rawJSON",
+    });
     assert.throws(() => JSON.stringify(parse("-0")), RangeError);
   } finally {
     json.rawJSON = raw;
