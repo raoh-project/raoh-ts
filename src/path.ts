@@ -11,10 +11,15 @@ import { inWords } from "./data.ts";
  */
 export type Segment = string;
 
-/** Reads how deep a `Path` is; the class hands it over in its static block. */
-let depthIn: (path: Path) => number;
+/** The deepest a run goes into `lazy` decoders. */
+export const LAZY_DEPTH_LIMIT = 128;
+
 /** Whether a value is a `Path` this copy's constructor made, asked of what it holds. */
 let isPathHere: (value: object) => boolean;
+/** The path a `lazy` decoder hands the decoder within it; the class hands it over in its static block. */
+let enteredIn: (path: Path) => Path;
+/** A path as an issue keeps it; the class hands it over in its static block. */
+let locatedIn: (path: Path) => Path;
 
 /**
  * Refuses `value` unless it is a path this copy made, before anything of it is read: where a
@@ -29,58 +34,71 @@ export function pathArgument(value: unknown): asserts value is Path {
   }
 }
 
-/** How many segments `path`, a path this library made, has. */
-export function depthOf(path: Path): number {
-  return depthIn(path);
+/**
+ * The path a `lazy` decoder at `path` hands the decoder within it: the same location, one `lazy`
+ * deeper in the run.
+ *
+ * @throws {EvaluationLimitExceededError} where the run is already as deep in `lazy` decoders as a
+ *   run goes, which stops it
+ */
+export function enterLazy(path: Path): Path {
+  return enteredIn(path);
 }
 
-/** Reads the parent of a `Path`; the class hands it over in its static block. */
-let parentIn: (path: Path) => Path | undefined;
-
-/**
- * Whether `path` is `ancestor` or below it, `steps` segments further down: a path equal to
- * `ancestor` reached by walking up. A decoder that makes a child of the path it was given reaches
- * that very path; one that makes its paths anew reaches an equal one.
- */
-export function isBelow(path: Path, ancestor: Path, steps: number): boolean {
-  let at: Path | undefined = path;
-  for (let i = 0; i < steps && at !== undefined; i += 1) {
-    at = parentIn(at);
-  }
-  return at !== undefined && (at === ancestor || at.equals(ancestor));
+/** `path` without the state of the run it was given in, as an issue and a stopped run keep it. */
+export function located(path: Path): Path {
+  return locatedIn(path);
 }
 
 /**
  * A path into the input, kept as its segments and written as a JSON Pointer only when it is
- * reported, so that a segment is escaped exactly once. A path holds what its pointer writes and
- * no more, so reading back what it writes gives the same path.
+ * reported, so that a segment is escaped exactly once. Reading back what a path writes gives an
+ * equal path.
+ *
+ * The path a decoder is given also carries the state of the run it is part of: how many `lazy`
+ * decoders the run is inside. A child of a path, and a path concatenated to it, is part of the same
+ * run; a path made by {@link Path.of} or {@link Path.parse}, and {@link Path.ROOT}, begins a run of
+ * its own. Two paths are equal where their segments are, whatever runs they are part of.
  *
  * A path is immutable. Walking down the input makes a child that points at its parent, so a
  * successful decode copies no segments.
  */
 export class Path {
   /** The input itself. */
-  static readonly ROOT: Path = new Path(token, undefined, undefined);
+  static readonly ROOT: Path = new Path(token, undefined, undefined, 0);
 
   readonly #parent: Path | undefined;
   readonly #segment: Segment | undefined;
-  /** How many segments the path has: how deep in the input what it points at is. */
-  readonly #depth: number;
+  /**
+   * How many `lazy` decoders the run is inside. Only the path a decoder is given has it read; a
+   * parent's is read by nothing, since a path gives out no parent.
+   */
+  readonly #lazy: number;
 
   /** Takes a parent this library made and a segment {@link child} checked. */
-  private constructor(given: typeof token, parent: Path | undefined, segment: Segment | undefined) {
+  private constructor(given: typeof token, parent: Path | undefined, segment: Segment | undefined, lazy: number) {
     privately(given, "Path", "Path.of, Path.parse or child");
     this.#parent = parent;
     this.#segment = segment;
-    this.#depth = parent === undefined ? 0 : parent.#depth + 1;
+    this.#lazy = lazy;
     madeHere(this, Path);
   }
 
   static {
     tagged(this, "Path");
-    depthIn = (path) => path.#depth;
-    isPathHere = (value) => #depth in value;
-    parentIn = (path) => path.#parent;
+    isPathHere = (value) => #lazy in value;
+    enteredIn = (path) => {
+      if (path.#lazy >= LAZY_DEPTH_LIMIT) {
+        throw new EvaluationLimitExceededError(LAZY_DEPTH_LIMIT, located(path));
+      }
+      return new Path(token, path.#parent, path.#segment, path.#lazy + 1);
+    };
+    locatedIn = (path) => {
+      if (path.#lazy === 0) {
+        return path;
+      }
+      return path.#parent === undefined ? Path.ROOT : new Path(token, path.#parent, path.#segment, 0);
+    };
   }
 
   /** The path of the given segments, from the root; an index is its decimal text. */
@@ -127,12 +145,12 @@ export class Path {
       if (!(Number.isSafeInteger(segment) && segment >= 0)) {
         throw new RangeError(`${segment} is not an array index`);
       }
-      return new Path(token, this, String(segment));
+      return new Path(token, this, String(segment), this.#lazy);
     }
-    return new Path(token, this, text(segment, "a path segment"));
+    return new Path(token, this, text(segment, "a path segment"), this.#lazy);
   }
 
-  /** `relative`, read as starting where this path ends. */
+  /** `relative`, read as starting where this path ends, and part of the run this path is part of. */
   concat(relative: Path): Path {
     thisCopys(relative);
     let path: Path = this;
@@ -187,14 +205,70 @@ export class Path {
 }
 
 /**
- * The path an issue holds for `given`: a path this library made, or the path of its segments. No
- * class extends `Path`, whose constructor only this library calls, so a path this library made is
- * one `Path` itself made.
+ * The path an issue holds for `given`: a path this library made, without the state of the run it
+ * was given in, or the path of its segments. No class extends `Path`, whose constructor only this
+ * library calls, so a path this library made is one `Path` itself made.
  *
  * @throws {TypeError} where `given` carries the name of a path and this copy did not make it
  */
 export function heldPath(given: unknown): Path {
-  return ofThisCopy(given, Path, "Path") ? given : Path.of(...(elements(given, "a path's segments") as (string | number)[]));
+  return ofThisCopy(given, Path, "Path") ? located(given) : Path.of(...(elements(given, "a path's segments") as (string | number)[]));
+}
+
+/**
+ * The characters a line of a log or an exception's message writes as escapes: a backslash, the
+ * control characters, the line and paragraph separators, the controls of the Unicode
+ * Bidirectional Algorithm, and an unpaired surrogate, which no text of the input model holds and
+ * an exception's message about such text shows.
+ */
+const ESCAPED = /[\\\u0000-\u001f\u007f-\u009f\u{61c}\u{200e}\u{200f}\u{2028}\u{2029}\u{202a}-\u{202e}\u{2066}-\u{2069}\u{d800}-\u{dfff}]/gu;
+
+const SHORT_ESCAPES: Readonly<Record<string, string>> = { "\\": "\\\\", "\t": "\\t", "\n": "\\n", "\r": "\\r" };
+
+/**
+ * `text` as a line of a log or an exception's message writes it: `\\`, `\t`, `\n` and `\r`, the
+ * other escaped characters as `\u{` and `}` around the code point in lowercase hexadecimal, and
+ * every other character as it is. No text from the input can make one line read as two, and the
+ * input cannot change the order with characters nobody sees. The escapes keep the logical text,
+ * the characters a program reads from the line, not what a viewer shows: a viewer still orders
+ * right-to-left letters by their own direction.
+ */
+export function escaped(text: string): string {
+  return text.replace(ESCAPED, (c) => SHORT_ESCAPES[c] ?? `\\u{${(c.codePointAt(0) as number).toString(16)}}`);
+}
+
+/**
+ * The text of `path` in a line of a log or an exception's message: `(root)` for the root, and
+ * otherwise its JSON Pointer, escaped as {@link escaped} does with `:` as `\u{3a}` besides, so that
+ * the first colon of a line ends its path.
+ */
+export function pathText(path: Path): string {
+  return path.isRoot ? "(root)" : escaped(path.toString()).replaceAll(":", "\\u{3a}");
+}
+
+/**
+ * A run of a decoder stopped before it had an answer, because it would have gone deeper into
+ * `lazy` decoders than a run goes: the `lazy` at {@link path} would have been the 129th it is
+ * inside, along the chain of calls that reached it.
+ *
+ * A stopped run says nothing about whether the input conforms, so it is thrown and is not an
+ * issue: `recover` does not replace it with its fallback, `oneOf` does not go on to the next
+ * candidate, and decoders that gather issues neither gather it nor go on. It ends the whole run.
+ */
+export class EvaluationLimitExceededError extends Error {
+  /** The deepest a run goes into `lazy` decoders. */
+  readonly limit: number;
+  /** Where the `lazy` the run did not enter is, part of no run. */
+  readonly path: Path;
+
+  constructor(limit: number, path: Path) {
+    pathArgument(path);
+    const at = located(path);
+    super(`a run would go deeper than ${limit} lazy decoders at ${at.isRoot ? "the root" : pathText(at)}`);
+    this.name = "EvaluationLimitExceededError";
+    this.limit = limit;
+    this.path = at;
+  }
 }
 
 /** `path`, refused where another copy of the library made it. */

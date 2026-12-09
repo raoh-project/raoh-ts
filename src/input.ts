@@ -362,7 +362,8 @@ function containerText(value: object, depth: number, written: Map<object, Writte
 
 /**
  * How deep arrays and objects may nest before the text is refused rather than the stack
- * overflowing; a `lazy` decoder reads no deeper.
+ * overflowing, and how many `lazy` decoders deep an issue says a value. It is the reader's own
+ * bound, apart from how deep a run goes into `lazy` decoders.
  */
 export const DEPTH = 1000;
 
