@@ -51,6 +51,8 @@ import {
   decoder,
 } from "../src/index.ts";
 
+import { escaped, pathText } from "../src/path.ts";
+
 const CATALOG_JA_TEXT = "raoh.required=必須です";
 
 test("reads what JSON.parse gives as it reads what parse gives, short of what JSON.parse loses", () => {
@@ -153,6 +155,16 @@ test("escapes a path's segments once, and reads back exactly the path it wrote",
   }
   assert.throws(() => Path.ROOT.child(-1), RangeError);
   assert.throws(() => Path.ROOT.child(2 ** 53), RangeError);
+});
+
+test("writes a path and a message in a line as text from the input cannot change what the line says", () => {
+  const each = "\0\t\n\r\x1b\x7f\x85\x9b\u{2028}\u{2029}\u{202e}\\😀:";
+  const written = "\\u{0}\\t\\n\\r\\u{1b}\\u{7f}\\u{85}\\u{9b}\\u{2028}\\u{2029}\\u{202e}\\\\😀";
+
+  assert.equal(escaped(each), `${written}:`);
+  assert.equal(pathText(Path.of(each)), `/${written}\\u{3a}`);
+  assert.equal(pathText(Path.ROOT), "(root)");
+  assert.equal(pathText(Path.of("")), "/");
 });
 
 test("writes an issue as JSON whatever its metadata holds, every number as the number it is", () => {
@@ -753,6 +765,8 @@ test("reads through lazy a value nested as deep as parse reads, and gives an iss
   // anew, it would never end, and is refused there.
   const elsewhere: Decoder<unknown> = lazy(() => decoder((input, path) => elsewhere.decodeAt(input, path.isRoot ? Path.of("a") : Path.parse("/b"))));
   assert.throws(() => elsewhere.decode(1), { name: "TypeError", message: /at \/b within itself/ });
+  const named: Decoder<unknown> = lazy(() => decoder((input, path) => named.decodeAt(input, path.isRoot ? Path.of("a") : Path.of("x\ny"))));
+  assert.throws(() => named.decode(1), { name: "TypeError", message: /at \/x\\ny within itself/ });
 
   // A throw from the function keeps nothing, and the next use asks it again; a function that uses
   // the decoder it is making is refused.

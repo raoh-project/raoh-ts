@@ -197,6 +197,35 @@ export function heldPath(given: unknown): Path {
   return ofThisCopy(given, Path, "Path") ? given : Path.of(...(elements(given, "a path's segments") as (string | number)[]));
 }
 
+/**
+ * The characters a line of a log or an exception's message writes as escapes: a backslash, the
+ * control characters, the line and paragraph separators, the characters that override the order
+ * of bidirectional text, and an unpaired surrogate, which no text of the input model holds and an
+ * exception's message about such text shows.
+ */
+const ESCAPED = /[\\\u0000-\u001f\u007f-\u009f\u{61c}\u{200e}\u{200f}\u{2028}\u{2029}\u{202a}-\u{202e}\u{2066}-\u{2069}\u{d800}-\u{dfff}]/gu;
+
+const SHORT_ESCAPES: Readonly<Record<string, string>> = { "\\": "\\\\", "\t": "\\t", "\n": "\\n", "\r": "\\r" };
+
+/**
+ * `text` as a line of a log or an exception's message writes it: `\\`, `\t`, `\n` and `\r`, the
+ * other escaped characters as `\u{` and `}` around the code point in lowercase hexadecimal, and
+ * every other character as it is. No text from the input can make one line read as two, or a
+ * viewer show its characters in another order.
+ */
+export function escaped(text: string): string {
+  return text.replace(ESCAPED, (c) => SHORT_ESCAPES[c] ?? `\\u{${(c.codePointAt(0) as number).toString(16)}}`);
+}
+
+/**
+ * The text of `path` in a line of a log or an exception's message: `(root)` for the root, and
+ * otherwise its JSON Pointer, escaped as {@link escaped} does with `:` as `\u{3a}` besides, so that
+ * the first colon of a line ends its path.
+ */
+export function pathText(path: Path): string {
+  return path.isRoot ? "(root)" : escaped(path.toString()).replaceAll(":", "\\u{3a}");
+}
+
 /** `path`, refused where another copy of the library made it. */
 function thisCopys(path: Path): void {
   if (!ofThisCopy(path, Path, "Path")) {

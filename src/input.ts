@@ -9,6 +9,7 @@
 // as an object's member.
 
 import { string } from "./arguments.ts";
+import { escaped } from "./path.ts";
 import { Decimal } from "./decimal.ts";
 import { exactlyOf, madeHere, tagged } from "./copy.ts";
 import { GETTER, aNameOf, elementAt, entriesOf, entryOf, holds, isMap, isRecord, nameOf, ownProperties, ownProperty } from "./data.ts";
@@ -116,7 +117,7 @@ export function kindOf(value: unknown): Kind {
 /** `text`, refused where it is not a sequence of Unicode scalar values, which no JSON text holds. */
 function wellFormed(text: string): string {
   if (!text.isWellFormed()) {
-    throw new TypeError(`${JSON.stringify(text)} holds an unpaired surrogate, and is no string of the input model`);
+    throw new TypeError(`"${escaped(text)}" holds an unpaired surrogate, and is no string of the input model`);
   }
   return text;
 }
@@ -160,7 +161,7 @@ function rawNumber(value: unknown): string | undefined {
   }
   const text = String(ownProperty(value as object, "rawJSON"));
   if (!LEXEME.test(text)) {
-    throw new TypeError(`raw JSON ${text} is not a number, and only a number is read from raw JSON`);
+    throw new TypeError(`raw JSON ${escaped(text)} is not a number, and only a number is read from raw JSON`);
   }
   return text;
 }
@@ -227,7 +228,7 @@ export function membersOf(value: object): [string, unknown][] {
       throw new TypeError(`a Map with the key ${nameOf(name)}, which is not a string, is no object of the input model`);
     }
     if (member !== undefined) {
-      out.push([wellFormed(name), readable(member, `the member ${JSON.stringify(name)}`)]);
+      out.push([wellFormed(name), readable(member, `the member "${escaped(name)}"`)]);
     }
   }
   return out;
@@ -242,7 +243,7 @@ export function memberOf(value: object, name: string): unknown {
   if (isMap(value)) {
     return entryOf(value, name);
   }
-  return readable(ownProperty(value, name), `the member ${JSON.stringify(name)}`);
+  return readable(ownProperty(value, name), `the member "${escaped(name)}"`);
 }
 
 /**
@@ -410,7 +411,7 @@ class Reader {
         if (c === "-" || (c !== undefined && c >= "0" && c <= "9")) {
           return this.number();
         }
-        return this.fail(c === undefined ? "the end of the text" : `${JSON.stringify(c)}`);
+        return this.fail(c === undefined ? "the end of the text" : `"${escaped(c)}"`);
     }
   }
 
@@ -535,7 +536,7 @@ class Reader {
       }
       const name = this.string();
       if (out.has(name)) {
-        this.fail(`the member ${JSON.stringify(name)} twice`);
+        this.fail(`the member "${escaped(name)}" twice`);
       }
       this.space();
       if (this.text[this.at] !== ":") {
