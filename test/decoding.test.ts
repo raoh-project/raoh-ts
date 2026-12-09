@@ -158,13 +158,30 @@ test("escapes a path's segments once, and reads back exactly the path it wrote",
 });
 
 test("writes a path and a message in a line as text from the input cannot change what the line says", () => {
-  const each = "\0\t\n\r\x1b\x7f\x85\x9b\u{2028}\u{2029}\u{202e}\\😀:";
-  const written = "\\u{0}\\t\\n\\r\\u{1b}\\u{7f}\\u{85}\\u{9b}\\u{2028}\\u{2029}\\u{202e}\\\\😀";
+  // Every character the table of "Issues in a log" escapes, and the characters just outside each
+  // of its ranges, which are written as they are.
+  const ranges = [[0x0, 0x1f], [0x7f, 0x9f], [0x2028, 0x2029], [0x61c, 0x61c], [0x200e, 0x200f], [0x202a, 0x202e], [0x2066, 0x2069]];
+  let held = "";
+  let written = "";
+  for (const [from, to] of ranges) {
+    for (let c = from as number; c <= (to as number); c += 1) {
+      held += String.fromCodePoint(c);
+      written += { 0x9: "\\t", 0xa: "\\n", 0xd: "\\r" }[c] ?? `\\u{${c.toString(16)}}`;
+    }
+  }
+  held += "\\";
+  written += "\\\\";
+  const neighbours = "\u{20}\u{7e}\u{a0}\u{61b}\u{61d}\u{200d}\u{2010}\u{2027}\u{202f}\u{2065}\u{206a}";
+  const raw = `${held}${neighbours}:`;
+  const issue = new Issue("c", { message: raw, path: [raw] });
 
-  assert.equal(escaped(each), `${written}:`);
-  assert.equal(pathText(Path.of(each)), `/${written}\\u{3a}`);
+  assert.equal(escaped(issue.message()), `${written}${neighbours}:`);
+  assert.equal(pathText(issue.path), `/${written}${neighbours.replace("~", "~0")}\\u{3a}`);
   assert.equal(pathText(Path.ROOT), "(root)");
   assert.equal(pathText(Path.of("")), "/");
+  // The issue keeps its message and its path as they were.
+  assert.equal(issue.message(), raw);
+  assert.equal(issue.path.toString(), `/${raw.replace("~", "~0")}`);
 });
 
 test("writes an issue as JSON whatever its metadata holds, every number as the number it is", () => {
@@ -765,8 +782,8 @@ test("reads through lazy a value nested as deep as parse reads, and gives an iss
   // anew, it would never end, and is refused there.
   const elsewhere: Decoder<unknown> = lazy(() => decoder((input, path) => elsewhere.decodeAt(input, path.isRoot ? Path.of("a") : Path.parse("/b"))));
   assert.throws(() => elsewhere.decode(1), { name: "TypeError", message: /at \/b within itself/ });
-  const named: Decoder<unknown> = lazy(() => decoder((input, path) => named.decodeAt(input, path.isRoot ? Path.of("a") : Path.of("x\ny"))));
-  assert.throws(() => named.decode(1), { name: "TypeError", message: /at \/x\\ny within itself/ });
+  const named: Decoder<unknown> = lazy(() => decoder((input, path) => named.decodeAt(input, path.isRoot ? Path.of("a") : Path.of("x\ny:"))));
+  assert.throws(() => named.decode(1), { name: "TypeError", message: /at \/x\\ny\\u\{3a\} within itself/ });
 
   // A throw from the function keeps nothing, and the next use asks it again; a function that uses
   // the decoder it is making is refused.

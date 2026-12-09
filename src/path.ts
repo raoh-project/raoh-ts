@@ -199,9 +199,9 @@ export function heldPath(given: unknown): Path {
 
 /**
  * The characters a line of a log or an exception's message writes as escapes: a backslash, the
- * control characters, the line and paragraph separators, the characters that override the order
- * of bidirectional text, and an unpaired surrogate, which no text of the input model holds and an
- * exception's message about such text shows.
+ * control characters, the line and paragraph separators, the controls of the Unicode
+ * Bidirectional Algorithm, and an unpaired surrogate, which no text of the input model holds and
+ * an exception's message about such text shows.
  */
 const ESCAPED = /[\\\u0000-\u001f\u007f-\u009f\u{61c}\u{200e}\u{200f}\u{2028}\u{2029}\u{202a}-\u{202e}\u{2066}-\u{2069}\u{d800}-\u{dfff}]/gu;
 
@@ -210,8 +210,10 @@ const SHORT_ESCAPES: Readonly<Record<string, string>> = { "\\": "\\\\", "\t": "\
 /**
  * `text` as a line of a log or an exception's message writes it: `\\`, `\t`, `\n` and `\r`, the
  * other escaped characters as `\u{` and `}` around the code point in lowercase hexadecimal, and
- * every other character as it is. No text from the input can make one line read as two, or a
- * viewer show its characters in another order.
+ * every other character as it is. No text from the input can make one line read as two, and the
+ * input cannot change the order with characters nobody sees. The escapes keep the logical text,
+ * the characters a program reads from the line, not what a viewer shows: a viewer still orders
+ * right-to-left letters by their own direction.
  */
 export function escaped(text: string): string {
   return text.replace(ESCAPED, (c) => SHORT_ESCAPES[c] ?? `\\u{${(c.codePointAt(0) as number).toString(16)}}`);
