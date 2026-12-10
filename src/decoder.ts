@@ -7,7 +7,7 @@ import { DEPTH, parse } from "./input.ts";
 import { Issue, Issues, type Result, failed, ok } from "./issue.ts";
 import { INVALID_FORMAT_DEPTH, INVALID_FORMAT_JSON } from "./messages.ts";
 import { described } from "./metadata.ts";
-import { Path, depthOf, isBelow, pathArgument } from "./path.ts";
+import { Path, depthOf, isBelow, pathArgument, pathText } from "./path.ts";
 
 /** How a decoder reads an input at a path. */
 export type Run<T> = (input: unknown, path: Path) => Result<T>;
@@ -586,7 +586,7 @@ class Lazy<T> extends Decoder<T> {
     // only at a path equal to that one's, and with its input.
     for (let i = this.#depths.length - 1; i >= 0 && this.#depths[i] === depth; i -= 1) {
       if (Object.is(this.#inputs[i], input)) {
-        throw new TypeError(`a lazy decoder reads the input at ${path.toString() || "the root"} within itself, which never ends`);
+        throw new TypeError(`a lazy decoder reads the input at ${path.isRoot ? "the root" : pathText(path)} within itself, which never ends`);
       }
     }
     // Asked before anything of the reading is recorded, so that a throw from `make` leaves none.
