@@ -205,7 +205,7 @@ check keeps the class of the decoder it is added to, and so how it says its valu
 is. One `metaValue` called from outside any other is one saying, which every `metaValue` it
 reaches is part of: a class of the program's that extends a list decoder and calls
 `super.metaValue`, and the decoders within a `lazy` one, so that what is shared is said once and a
-lazy decoder says no deeper than it reads. A `metaValue` of the program's, the `says` of a `Field`
+lazy decoder says no deeper than 1000 lazy decoders. A `metaValue` of the program's, the `says` of a `Field`
 it makes and the function it gives `lazy` are the program's code, and what a saying gives them is
 theirs to change, as are the lists they make: every `metaValue` they call, `super.metaValue`
 included, says its value anew, asks anew whether a list has a hole, and keeps nothing of either,
@@ -282,28 +282,40 @@ type Category = [string, Category[]];
 const category: Decoder<Category> = object(field("name", string()), field("children", list(lazy(() => category))));
 ```
 
-Such a decoder reads the input one call within another, so `lazy` bounds how deep it reads as
-`parse` bounds the text it reads: a value it reaches more than 1000 levels down gives
-`invalid_format` there, under the message key `invalid_format.depth` (`INVALID_FORMAT_DEPTH`), and
-says no more of it, so the stack does not overflow. How deep a value is counts through every
-`decode` a decoder of the program's calls within it to read a part, which starts a path of its own
-at the root: such a part is a level below the lazy decoder that reads its whole, however it was
-read. Each of this library's decoders a level of the
-input passes through costs the stack one call, a decoder of a class of the program's that defines
-its own `decodeAt` two. With Node's default stack, each decoder made of a few of them a level that
-the tests read reads 1000 levels before it is compiled and leaves room for a thousand calls of its
-caller's. That is what was measured of those decoders, not a bound on the stack: what the bound
-holds is the depth of the input, and how much stack a level costs depends on the decoders that
-read it. A recursion written without `lazy`, as a function given to `decoder` that calls the
-decoder again, has no such bound. A lazy decoder that reads its input again at the same path
-within itself, reading nothing below it, would never end, and is refused with a `TypeError` where
-it does; a path is the same as another that writes the same pointer, however each was made. Two
-decodes begun one within the other are told apart by what they read, not by their paths: one
-begun at the root of the input the other is reading there is a read of that input within itself. Where the function given to `lazy` throws, so does the use that asked for its decoder, and
-the next use asks again; a function that uses the decoder it is making is refused with a
-`TypeError`. What
-an issue says of a value, as `contains` says the element it is to find, is said through a lazy
-decoder as deep as decoding reads, and below that the value is named.
+A run goes at most 128 lazy decoders deep, counted along the chain of calls that reached the
+decoder being run, as the Raoh Specification's evaluation.md says. The path a decoder is given
+carries the count, and a lazy decoder hands the decoder within it the same location one deeper; the
+depth one field, element or candidate reaches is not carried to the next. A run that would enter
+the 129th stops there, before the function given to `lazy` is asked and before any decoder within
+is run, and throws `EvaluationLimitExceededError`, whose `limit` is 128 and whose `path` is where the
+lazy decoder it did not enter is. The message writes that path as a line of a log writes one, with
+a colon, a line feed and the other characters the specification escapes written as escapes, and the
+root as `the root`:
+
+```ts
+try {
+  category.decode(input);
+} catch (e) {
+  if (e instanceof EvaluationLimitExceededError) {
+    // e.limit === 128; e.path is where the run stopped
+  }
+}
+```
+
+A stopped run says nothing about whether the input conforms, so the stop is not an issue: `recover`
+does not replace it, `oneOf` does not try the next candidate, and an object, a list or a map does
+not gather it or read on. It ends the whole run. A decoder of the program's that reads a part as
+part of its run hands on the path it was given, or one made from it, such as `path.child(name)`; a
+`decode`, or a `decodeAt` from `Path.ROOT` or a path made by `Path.of` or `Path.parse`, begins a run
+of its own, and recursion across such runs is the program's to bound. The limit bounds recursion
+through `lazy`, apart from how deep `parse` lets a JSON text nest; it does not promise that every
+decoder fits on the stack. An issue keeps its path without the count, so a path taken from an
+issue begins a run of its own too.
+
+Where the function given to `lazy` throws, so does the use that asked for its decoder, and the next
+use asks again; a function that uses the decoder it is making is refused with a `TypeError`. What
+an issue says of a value, as `contains` says the element it is to find, is said through as many
+lazy decoders as `parse` reads levels, 1000, and below that the value is named.
 
 ## Input
 

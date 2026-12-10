@@ -5,9 +5,9 @@ import { boundTo, callFunction, hasHole, inWords, inheritedProperty } from "./da
 import { ofThisCopy } from "./copy.ts";
 import { DEPTH, parse } from "./input.ts";
 import { Issue, Issues, type Result, failed, ok } from "./issue.ts";
-import { INVALID_FORMAT_DEPTH, INVALID_FORMAT_JSON } from "./messages.ts";
+import { INVALID_FORMAT_JSON } from "./messages.ts";
 import { described } from "./metadata.ts";
-import { Path, depthOf, isBelow, pathArgument, pathText } from "./path.ts";
+import { type EvaluationLimitExceededError, Path, enterLazy, pathArgument } from "./path.ts";
 
 /** How a decoder reads an input at a path. */
 export type Run<T> = (input: unknown, path: Path) => Result<T>;
@@ -283,9 +283,18 @@ function keep(now: MetaReading, decoder: object, list: object, said: unknown, re
  * What a decoder gives depends on the input alone, so a decoder can be kept and shared. An absent
  * value is `undefined`: a missing member of an object is handed to its decoder as `undefined`,
  * and decoders tell it from `null` where they say so.
+ *
+ * A run that would go deeper than 128 {@link lazy} decoders stops, and gives no result: it throws
+ * {@link EvaluationLimitExceededError}.
  */
 export abstract class Decoder<T> {
-  /** Reads `input`, which is at `path` in what is being decoded; every issue is at a path below it. */
+  /**
+   * Reads `input`, which is at `path` in what is being decoded; every issue is at a path below it.
+   * The run is the one `path` is part of: a decoder that reads a part as part of its own run hands
+   * on the path it was given, or one made from it.
+   *
+   * @throws {EvaluationLimitExceededError} where the run would go deeper than 128 lazy decoders
+   */
   abstract decodeAt(input: unknown, path: Path): Result<T>;
 
   /**
@@ -298,14 +307,21 @@ export abstract class Decoder<T> {
     return described(value);
   }
 
-  /** Reads `input` as the whole of what is being decoded. */
+  /**
+   * Reads `input` as the whole of what is being decoded, in a run of its own.
+   *
+   * @throws {EvaluationLimitExceededError} where the run would go deeper than 128 lazy decoders
+   */
   decode(input: unknown): Result<T> {
     return this.decodeAt(input, Path.ROOT);
   }
 
   /**
    * Reads a JSON text: its numbers as written, its members in order. Text that is not JSON gives
-   * `invalid_format` under the message key `invalid_format.json`, at the root.
+   * `invalid_format` under the message key `invalid_format.json`, at the root. How deep the text
+   * nests is bounded by `parse`, apart from how deep the run goes into lazy decoders.
+   *
+   * @throws {EvaluationLimitExceededError} where the run would go deeper than 128 lazy decoders
    */
   decodeJson(text: string): Result<T> {
     string(text, "a JSON text");
@@ -484,14 +500,16 @@ export class Around<T> extends Decoder<T> {
  * A decoder that reads with the decoder `make` gives, which it asks for the first time it is used:
  * a decoder that holds itself, for an input that nests without a fixed depth.
  *
- * A decoder that holds itself reads the input one call within another, so how deep it reads is
- * bounded, as `parse` bounds the text it reads: a value it reaches more than 1000 levels down gives
- * `invalid_format` there, under the message key `invalid_format.depth`. What the bound holds is the
- * depth of the input, not the stack: how many calls a level costs depends on the decoders that
- * read it, and the decoders of this library leave room on Node's default stack for what was
- * measured of them, not for any decoder a program composes. A lazy decoder that reads the same
- * input at the same path within itself, reading nothing below it first, would never end, and is
- * refused with a `TypeError` where it does.
+ * A run goes at most 128 lazy decoders deep, counted along the chain of calls that reached it: the
+ * path a decoder is given carries the count, and a lazy decoder hands the decoder within it the same
+ * location one deeper. The depth one field, element or candidate reaches is not carried to the
+ * next. A run that would enter the 129th stops there, before `make` is asked and before any decoder
+ * within is run: it throws {@link EvaluationLimitExceededError}, which is not an issue, so no
+ * decoder recovers from it, tries another candidate after it or reads on. A decoder that calls
+ * another as part of the same run passes it the path it was given, or one made from it; a decode
+ * begun from {@link Path.ROOT} or a path made anew, as `decode` begins one, is a run of its own,
+ * and recursion across such runs is not counted. The limit bounds recursion through `lazy`; it
+ * does not promise that every decoder fits on the stack.
  *
  * Where `make` throws, so does the use that asked for its decoder, and the next use asks again.
  * Where `make` uses the decoder it is making, it is refused with a `TypeError`.
@@ -500,35 +518,6 @@ export class Around<T> extends Decoder<T> {
  */
 export function lazy<T>(make: () => Decoder<T>): Decoder<T> {
   return new Lazy(func(make, "lazy's argument"));
-}
-
-/**
- * The input, the path and the depth of the lazy decoder innermost in the decoding under way, if one
- * is reading. They are held here and not handed from call to call, since a decoder of the program's
- * may read a part with `decode`, which starts a path of its own at the root, and the depth a lazy
- * decoder is bounded by is how deep the part is in what is being decoded, counted through every
- * such call.
- */
-let lazyInput: unknown;
-let lazyPath: Path | undefined;
-let lazyDepth = 0;
-
-/**
- * How deep `input` at `path` is in what is being decoded. Below the path of the innermost lazy
- * decoder, it is as many levels deeper as it is below that path; at that path, as deep where
- * it is the same input, as the decoders of a level read it, and a level deeper where it is another,
- * as a decode begun within reads a part from the root. At a path not below it, a decode was begun
- * within: a level deeper, and as deep again as `path`.
- */
-function depthWithin(outerInput: unknown, outerPath: Path | undefined, outerDepth: number, input: unknown, path: Path): number {
-  if (outerPath === undefined) {
-    return depthOf(path);
-  }
-  const steps = depthOf(path) - depthOf(outerPath);
-  if (steps >= 0 && isBelow(path, outerPath, steps)) {
-    return steps > 0 || Object.is(input, outerInput) ? outerDepth + steps : outerDepth + 1;
-  }
-  return outerDepth + 1 + depthOf(path);
 }
 
 /** How the decoder a lazy decoder's function gave reads and says values, each read once. */
@@ -542,9 +531,6 @@ class Lazy<T> extends Decoder<T> {
   #made: Made<T> | undefined;
   /** Whether `make` is being asked now, which a use of this decoder within it would ask again. */
   #making = false;
-  /** What this decoder is reading now, one call within another, and how deep each is. */
-  readonly #inputs: unknown[] = [];
-  readonly #depths: number[] = [];
 
   constructor(make: () => Decoder<T>) {
     super();
@@ -574,42 +560,14 @@ class Lazy<T> extends Decoder<T> {
 
   decodeAt(input: unknown, path: Path): Result<T> {
     pathArgument(path);
-    const outerInput = lazyInput;
-    const outerPath = lazyPath;
-    const outerDepth = lazyDepth;
-    const depth = depthWithin(outerInput, outerPath, outerDepth, input, path);
-    if (depth > DEPTH) {
-      return failed(new Issue("invalid_format", { messageKey: INVALID_FORMAT_DEPTH, meta: { max: DEPTH }, path }));
-    }
-    // A call within another is as deep or deeper, so the calls at this depth are the last ones. Each
-    // is at a path equal to this one: `depthWithin` counts a call as deep as the one it is within
-    // only at a path equal to that one's, and with its input.
-    for (let i = this.#depths.length - 1; i >= 0 && this.#depths[i] === depth; i -= 1) {
-      if (Object.is(this.#inputs[i], input)) {
-        throw new TypeError(`a lazy decoder reads the input at ${path.isRoot ? "the root" : pathText(path)} within itself, which never ends`);
-      }
-    }
-    // Asked before anything of the reading is recorded, so that a throw from `make` leaves none.
-    const { reads } = this.#target();
-    this.#inputs.push(input);
-    this.#depths.push(depth);
-    lazyInput = input;
-    lazyPath = path;
-    lazyDepth = depth;
-    try {
-      return reads(input, path);
-    } finally {
-      lazyInput = outerInput;
-      lazyPath = outerPath;
-      lazyDepth = outerDepth;
-      this.#inputs.pop();
-      this.#depths.pop();
-    }
+    // Entered first, so a run past the limit neither asks `make` nor runs what it gave.
+    const inside = enterLazy(path);
+    return this.#target().reads(input, inside);
   }
 
   /**
-   * What the decoder `make` gave says of `value`, as deep as decoding reads and no deeper: below
-   * that the value is given as it is, and the issue names it.
+   * What the decoder `make` gave says of `value`, through at most as many lazy decoders as `parse`
+   * reads levels: below that the value is given as it is, and the issue names it.
    */
   metaValue(value: T): unknown {
     const { now, began } = beginSaying();

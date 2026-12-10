@@ -28,12 +28,6 @@ export function resolverOf(resolver: MessageResolver): (issue: Issue) => string 
 export const INVALID_FORMAT_JSON = "invalid_format.json";
 
 /**
- * The message key of an issue for a value a `lazy` decoder reaches deeper in the input than
- * any JSON text `parse` reads, which the specification sets no bound to; `max` is the bound.
- */
-export const INVALID_FORMAT_DEPTH = "invalid_format.depth";
-
-/**
  * A catalogue of message templates keyed by message key or code, over the catalogue it falls
  * back to.
  *
@@ -74,14 +68,12 @@ export class Messages implements MessageResolver {
   /** The English catalogue of the Raoh Specification. Every issue's default message comes from it. */
   static readonly english: Messages = Messages.fromProperties(CATALOG.en).withOverrides({
     [INVALID_FORMAT_JSON]: "not valid JSON",
-    [INVALID_FORMAT_DEPTH]: "nested more than {max} levels deep",
   });
 
   /** The Japanese catalogue of the Raoh Specification, over the English one. */
   static readonly japanese: Messages = Messages.fromProperties(CATALOG.ja)
     .withOverrides({
       [INVALID_FORMAT_JSON]: "JSONとして読めません",
-      [INVALID_FORMAT_DEPTH]: "入れ子が{max}段より深くなっています",
     })
     .fallingBackTo(Messages.english);
 

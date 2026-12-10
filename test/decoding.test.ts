@@ -12,7 +12,6 @@ import {
   type Decoder,
   Field,
   Float,
-  INVALID_FORMAT_DEPTH,
   Instant,
   LocalDate,
   LocalDateTime,
@@ -772,35 +771,9 @@ function arrays(levels: number): unknown {
   return value;
 }
 
-test("reads through lazy a value nested as deep as parse reads, and gives an issue below that rather than overflow", () => {
+test("says through lazy a value as deep as parse reads, and asks the function of a lazy decoder until it gives one", () => {
   const tree: ListDecoder<unknown> = list(lazy(() => tree));
-  // The deepest array parse reads is 999 segments down; a value handed over may be one level deeper.
-  assert.equal(tree.decode(arrays(1000)).issues, undefined);
-  const past = tree.decode(arrays(5000)).issues?.list;
-  assert.equal(past?.length, 1);
-  assert.equal(past?.[0]?.messageKey, INVALID_FORMAT_DEPTH);
-  assert.equal(past?.[0]?.path.segments().length, 1001);
-  assert.equal(past?.[0]?.message(), "nested more than 1000 levels deep");
-
-  // Every decoder a level passes through costs the stack one call, and an issue made at the bottom
-  // has the room it needs there.
-  const any: Decoder<unknown> = oneOf(
-    int(),
-    list(lazy(() => any)).minSize(0).map((v) => v),
-    object(field("a", lazy(() => any))).nullable(),
-  );
-  let mixed: unknown = 1;
-  for (let i = 0; i < 1000; i += 1) {
-    mixed = i % 2 === 0 ? [mixed] : { a: mixed };
-  }
-  assert.equal(any.decode(mixed).issues, undefined);
-  let failing: unknown = "x";
-  for (let i = 0; i < 1000; i += 1) {
-    failing = [failing];
-  }
-  assert.equal(tree.decode(failing).issues?.list[0]?.path.segments().length, 1000);
-
-  // What an issue says of a value is said as deep as decoding reads, and each shared part once.
+  // What an issue says of a value is said through 1000 lazy decoders, and each shared part once.
   const deep = tree.contains(arrays(5000) as unknown[]).decode([]).issues?.list[0];
   assert.equal(deep?.code, "missing_element");
   let shared: unknown = [];
@@ -809,17 +782,8 @@ test("reads through lazy a value nested as deep as parse reads, and gives an iss
   }
   assert.equal(tree.contains(shared as unknown[]).decode([]).issues?.list[0]?.code, "missing_element");
 
-  // A lazy decoder that reads its input again where it is, reading nothing below it, never ends.
-  const loop: Decoder<unknown> = oneOf(int(), lazy(() => loop));
-  assert.throws(() => loop.decode("x"), { name: "TypeError", message: /within itself/ });
   assert.equal(lazy(() => lazy(() => int())).decode(1).issues, undefined);
   assert.throws(() => lazy(1 as never), TypeError);
-  // The same input at another path of the same depth is read on; at a path equal to its own, made
-  // anew, it would never end, and is refused there.
-  const elsewhere: Decoder<unknown> = lazy(() => decoder((input, path) => elsewhere.decodeAt(input, path.isRoot ? Path.of("a") : Path.parse("/b"))));
-  assert.throws(() => elsewhere.decode(1), { name: "TypeError", message: /at \/b within itself/ });
-  const named: Decoder<unknown> = lazy(() => decoder((input, path) => named.decodeAt(input, path.isRoot ? Path.of("a") : Path.of("x\ny:"))));
-  assert.throws(() => named.decode(1), { name: "TypeError", message: /at \/x\\ny\\u\{3a\} within itself/ });
 
   // A throw from the function keeps nothing, and the next use asks it again; a function that uses
   // the decoder it is making is refused.
@@ -840,19 +804,6 @@ test("reads through lazy a value nested as deep as parse reads, and gives an iss
   assert.throws(() => unmade.decode(1), { name: "RangeError" });
   const making: Decoder<number> = lazy(() => (making.decode(1), int()));
   assert.throws(() => making.decode(1), { name: "TypeError", message: /it is making/ });
-
-  // A decoder of the program's that reads each part with decode starts each at the root, and the
-  // lazy decoder holding it still counts how deep the part is in the whole: 5000 levels give the
-  // issue rather than overflow.
-  const parts: Decoder<unknown> = lazy(() =>
-    decoder((input) => {
-      if (!Array.isArray(input)) {
-        return ok(input);
-      }
-      const read = parts.decode(input[0]);
-      return read.issues === undefined ? ok([read.value]) : read;
-    }));
-  assert.equal(parts.decode(arrays(5000)).issues?.list[0]?.messageKey, INVALID_FORMAT_DEPTH);
 });
 
 test("calls a decoder's own decodeAt and a field's own readAt where its class has one", () => {
