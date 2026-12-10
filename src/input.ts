@@ -9,6 +9,7 @@
 // as an object's member.
 
 import { string } from "./arguments.ts";
+import { quoted } from "./path.ts";
 import { Decimal } from "./decimal.ts";
 import { exactlyOf, madeHere, tagged } from "./copy.ts";
 import { GETTER, aNameOf, elementAt, entriesOf, entryOf, holds, isMap, isRecord, nameOf, ownProperties, ownProperty } from "./data.ts";
@@ -19,7 +20,7 @@ export class JsonNumber {
 
   constructor(lexeme: string) {
     if (!LEXEME.test(string(lexeme, "a JSON number"))) {
-      throw new SyntaxError(`${JSON.stringify(lexeme)} is not a JSON number`);
+      throw new SyntaxError(`${quoted(lexeme)} is not a JSON number`);
     }
     this.lexeme = lexeme;
     // The lexeme was read as a number once, and no one holding it can make it another text.
@@ -47,7 +48,7 @@ export class JsonNumber {
     }
     const number = Number(this.lexeme);
     if (!Number.isFinite(number) || Object.is(number, -0) || !sameNumber(String(number), this.lexeme)) {
-      throw new RangeError(`${this.lexeme} cannot be written as a JavaScript number, and this engine has no JSON.rawJSON`);
+      throw new RangeError(`${quoted(this.lexeme)} cannot be written as a JavaScript number, and this engine has no JSON.rawJSON`);
     }
     return number;
   }
@@ -116,7 +117,7 @@ export function kindOf(value: unknown): Kind {
 /** `text`, refused where it is not a sequence of Unicode scalar values, which no JSON text holds. */
 function wellFormed(text: string): string {
   if (!text.isWellFormed()) {
-    throw new TypeError(`${JSON.stringify(text)} holds an unpaired surrogate, and is no string of the input model`);
+    throw new TypeError(`${quoted(text)} holds an unpaired surrogate, and is no string of the input model`);
   }
   return text;
 }
@@ -160,7 +161,7 @@ function rawNumber(value: unknown): string | undefined {
   }
   const text = String(ownProperty(value as object, "rawJSON"));
   if (!LEXEME.test(text)) {
-    throw new TypeError(`raw JSON ${text} is not a number, and only a number is read from raw JSON`);
+    throw new TypeError(`raw JSON ${quoted(text)} is not a number, and only a number is read from raw JSON`);
   }
   return text;
 }
@@ -227,7 +228,7 @@ export function membersOf(value: object): [string, unknown][] {
       throw new TypeError(`a Map with the key ${nameOf(name)}, which is not a string, is no object of the input model`);
     }
     if (member !== undefined) {
-      out.push([wellFormed(name), readable(member, `the member ${JSON.stringify(name)}`)]);
+      out.push([wellFormed(name), readable(member, `the member ${quoted(name)}`)]);
     }
   }
   return out;
@@ -242,7 +243,7 @@ export function memberOf(value: object, name: string): unknown {
   if (isMap(value)) {
     return entryOf(value, name);
   }
-  return readable(ownProperty(value, name), `the member ${JSON.stringify(name)}`);
+  return readable(ownProperty(value, name), `the member ${quoted(name)}`);
 }
 
 /**
@@ -411,7 +412,8 @@ class Reader {
         if (c === "-" || (c !== undefined && c >= "0" && c <= "9")) {
           return this.number();
         }
-        return this.fail(c === undefined ? "the end of the text" : `${JSON.stringify(c)}`);
+        // The character whole, both halves of a surrogate pair.
+        return this.fail(c === undefined ? "the end of the text" : quoted(String.fromCodePoint(this.text.codePointAt(this.at) as number)));
     }
   }
 
@@ -536,7 +538,7 @@ class Reader {
       }
       const name = this.string();
       if (out.has(name)) {
-        this.fail(`the member ${JSON.stringify(name)} twice`);
+        this.fail(`the member ${quoted(name)} twice`);
       }
       this.space();
       if (this.text[this.at] !== ":") {
