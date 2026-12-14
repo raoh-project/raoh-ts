@@ -131,9 +131,9 @@ test("counts a decode begun from the root within a run as a run of its own", () 
 });
 
 test("writes the path of the lazy decoder it did not enter as a line of a log writes a path", () => {
-  assert.throws(() => itself.decodeAt(1, Path.of("a:b\nc")), {
+  assert.throws(() => itself.decodeAt(1, Path.of("a:b\nc\\d")), {
     name: "EvaluationLimitExceededError",
-    message: "a run would go deeper than 128 lazy decoders at /a\\u{3a}b\\nc",
+    message: String.raw`a run would go deeper than 128 lazy decoders at /a\u{3a}b\nc\\d`,
   });
   assert.throws(() => itself.decode(1), { message: "a run would go deeper than 128 lazy decoders at the root" });
 });
