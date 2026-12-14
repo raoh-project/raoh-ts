@@ -115,10 +115,19 @@ test("counts a decode begun from the root within a run as a run of its own", () 
   const handed: Decoder<unknown> = lazy(() => decoder((input, path) => (Array.isArray(input) ? handed.decodeAt(input[0], path.child(0)) : ok(input))));
   assert.throws(() => handed.decode(nested), (e) => e instanceof EvaluationLimitExceededError && e.path.segments().length === 128);
 
-  // An issue keeps its path without the count, so a run begun at it goes 128 deep again.
+  // An issue and a stop keep their paths without the count, so a run begun at either goes 128 deep again.
   const deepest = treeOf(int()).decode(chain(128)).issues?.list.at(-1)?.path ?? Path.ROOT;
   assert.ok(deepest.equals(down(128).child("name")));
   assert.equal(treeOf(string()).decodeAt(chain(128), deepest).issues, undefined);
+  let stop = Path.ROOT;
+  try {
+    treeOf(string()).decode(chain(129));
+  } catch (e) {
+    if (!(e instanceof EvaluationLimitExceededError)) throw e;
+    stop = e.path;
+  }
+  assert.ok(stop.equals(down(129)));
+  assert.equal(treeOf(string()).decodeAt(chain(128), stop).issues, undefined);
 });
 
 test("writes the path of the lazy decoder it did not enter as a line of a log writes a path", () => {

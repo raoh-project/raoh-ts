@@ -195,7 +195,11 @@ test("quotes text from the input in an exception's message, read back up to the 
   const name = "a\"\n\u202e";
   const named = String.raw`"a\"\n\u{202e}"`;
 
-  assert.equal(messageOf(() => parse(String.raw`{"a\"\n\u202e": 1, "a\"\n\u202e": 2}`)), `not JSON: the member ${named} twice at 32`);
+  // A name that ends in a backslash ends its quotation at the double quote after the `\\`.
+  assert.equal(
+    messageOf(() => parse(String.raw`{"a\"\n\u202e\\": 1, "a\"\n\u202e\\": 2}`)),
+    String.raw`not JSON: the member "a\"\n\u{202e}\\" twice at 36`,
+  );
   assert.equal(messageOf(() => parse("\u202e")), String.raw`not JSON: "\u{202e}" at 0`);
   // A character is quoted whole, never by half of a surrogate pair.
   assert.equal(messageOf(() => parse("[\u{1f600}]")), "not JSON: \"\u{1f600}\" at 1");
