@@ -208,15 +208,17 @@ test("quotes text from the input in an exception's message, read back up to the 
   assert.equal(messageOf(() => parse("\\")), String.raw`not JSON: "\\" at 0`);
   // A character is quoted whole, never by half of a surrogate pair.
   assert.equal(messageOf(() => parse("[\u{1f600}]")), "not JSON: \"\u{1f600}\" at 1");
+  // The half of a pair goes first, so that this text too ends in the backslash.
   assert.equal(
-    messageOf(() => string().decode(`${name}\ud800`)),
-    String.raw`"a\"\n\u{202e}\\\u{d800}" holds an unpaired surrogate, and is no string of the input model`,
+    messageOf(() => string().decode(`\ud800${name}`)),
+    String.raw`"\u{d800}a\"\n\u{202e}\\" holds an unpaired surrogate, and is no string of the input model`,
   );
   const getter = Object.defineProperty({}, name, { enumerable: true, get: () => 1 });
   const refusal = `the member ${named} is a getter, which is code and no value of the input model`;
   assert.equal(messageOf(() => object(field(name, int())).decode(getter)), refusal);
   assert.equal(messageOf(() => dict(int()).decode(getter)), refusal);
-  // Raw JSON holds no line feed but in a string's escape, which is a backslash and an n.
+  // Raw JSON holds no line feed but in a string's escape, which is a backslash and an n, and is a
+  // JSON value, which never ends in a backslash.
   const raw = (JSON as unknown as { rawJSON(text: string): unknown }).rawJSON;
   assert.equal(
     messageOf(() => string().decode(raw(String.raw`"a\"\n` + "\u202e\""))),
