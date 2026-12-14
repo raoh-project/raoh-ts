@@ -265,8 +265,10 @@ export function escaped(text: string): string {
 
 /**
  * `text` as an exception's message quotes text from the input: a double quote, the text as
- * {@link escaped} writes it with each double quote as `\"`, and a double quote. The quotation ends
- * at the first double quote not written as `\"`, and the text is read back from it exactly.
+ * {@link escaped} writes it with each double quote as `\"`, and a double quote. Read from the
+ * opening double quote an escape or a character at a time, the quotation ends at the first double
+ * quote that is not part of an escape, so that `"a\\"` quotes `a\`, and the text is read back from
+ * it exactly.
  */
 export function quoted(text: string): string {
   return `"${escaped(text).replaceAll('"', '\\"')}"`;
