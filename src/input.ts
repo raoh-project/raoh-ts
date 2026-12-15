@@ -235,6 +235,33 @@ export function membersOf(value: object): [string, unknown][] {
 }
 
 /**
+ * The elements of `value` where it is an array of the input model, in order, read as a decoder
+ * reads them; `undefined` where it is a value of another kind. A library built on Raoh reads an
+ * array by this, and not again its own way: no element is read by code of the program's, a
+ * subclass's `map` or iterator included, and an array a decoder refuses is refused here too.
+ *
+ * @throws {TypeError} for a value that is no value of the input model, for an array with a hole,
+ *   and for one with an element that is a getter
+ */
+export function asArray(value: unknown): unknown[] | undefined {
+  return kindOf(value) === "array" ? elementsOf(value as unknown[]) : undefined;
+}
+
+/**
+ * The members of `value` where it is an object of the input model, in order, read as a decoder
+ * reads them, a member whose value is `undefined` absent; `undefined` where it is a value of
+ * another kind. A library built on Raoh reads an object by this, and not again its own way, as
+ * {@link asArray} reads an array.
+ *
+ * @throws {TypeError} for a value that is no value of the input model, for a `Map` with a key that
+ *   is not a string, for a name that is not a sequence of Unicode scalar values, and for a member
+ *   that is a getter
+ */
+export function asObject(value: unknown): [string, unknown][] | undefined {
+  return kindOf(value) === "object" ? membersOf(value as object) : undefined;
+}
+
+/**
  * The member of an object of the input model, or `undefined` where it is absent.
  *
  * @throws {TypeError} for a member that is a getter
