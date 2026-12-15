@@ -1,11 +1,78 @@
 // A set of values compared as the value model compares them.
 
 import { elements } from "./arguments.ts";
-import { Comparison, includesSame, keyOf, same } from "./meta.ts";
+import { type Sameness, keyOf, same, sameRun } from "./meta.ts";
 import { madeHere, ofThisCopy, privately, tagged, token } from "./copy.ts";
 
 /** Reads the members a `ValueSet` holds; the class hands it over in its static block. */
 let membersIn: (set: ValueSet<unknown>) => readonly unknown[];
+/** Reads the index of a `ValueSet`'s members; the class hands it over in its static block. */
+let indexIn: (set: ValueSet<unknown>) => SameIndex<unknown>;
+
+/**
+ * Values told apart as the value model tells them apart, each class of values that are the same
+ * numbered from 0 in the order its first value came. A value {@link keyOf} gives a key is found by
+ * its key, in time that does not grow with how many values there are. A value it gives none, one
+ * of structure or outside the model, can be the same only as another without a key, and is compared
+ * with those alone, by the `same` it is asked with. Every set of values a decoder keeps or reads,
+ * the values it allows, the elements it requires, the members of a set, is held in one, so that no
+ * scalar is compared with every other.
+ *
+ * `same` is asked as `same(member, value)`: a value the index holds, then the value asked about.
+ * It is given at each call, not kept, so that a comparison run that reads a decoder's input, and
+ * keeps what it read, lasts no longer than the run.
+ */
+export class SameIndex<V> {
+  /** The first value of each class, by its number. */
+  readonly #firsts: V[] = [];
+  readonly #byKey = new Map<string, number>();
+  /** The numbers of the classes whose values have no key. */
+  readonly #keyless: number[] = [];
+
+  /** How many classes there are. */
+  get size(): number {
+    return this.#firsts.length;
+  }
+
+  /** The first value of each class, in the order the classes came. */
+  values(): readonly V[] {
+    return this.#firsts;
+  }
+
+  /** The number of the class `value` is in, or -1 where it is in none. */
+  classOf(value: unknown, same: Sameness): number {
+    const key = keyOf(value);
+    if (key !== undefined) {
+      return this.#byKey.get(key) ?? -1;
+    }
+    for (const i of this.#keyless) {
+      if (same(this.#firsts[i], value)) {
+        return i;
+      }
+    }
+    return -1;
+  }
+
+  /**
+   * The number of the class `value` is in, a new class numbered {@link size} where it is in none.
+   * So a value is new exactly where the number is the size before it was added.
+   */
+  add(value: V, same: Sameness): number {
+    const key = keyOf(value);
+    const known = key !== undefined ? this.#byKey.get(key) ?? -1 : this.classOf(value, same);
+    if (known >= 0) {
+      return known;
+    }
+    const i = this.#firsts.length;
+    if (key !== undefined) {
+      this.#byKey.set(key, i);
+    } else {
+      this.#keyless.push(i);
+    }
+    this.#firsts.push(value);
+    return i;
+  }
+}
 
 /**
  * A finite set whose members are told apart as the value model tells values apart: +0 and -0 are
@@ -15,13 +82,13 @@ let membersIn: (set: ValueSet<unknown>) => readonly unknown[];
  */
 export class ValueSet<E> implements Iterable<E> {
   readonly #members: readonly E[];
-  readonly #keys: ReadonlySet<string>;
+  readonly #index: SameIndex<E>;
 
   /** Takes what {@link of} made of the values, which nothing else holds. */
-  private constructor(given: typeof token, members: readonly E[], keys: ReadonlySet<string>) {
+  private constructor(given: typeof token, index: SameIndex<E>) {
     privately(given, "ValueSet", "ValueSet.of");
-    this.#members = members;
-    this.#keys = keys;
+    this.#members = Object.freeze([...index.values()]);
+    this.#index = index;
     madeHere(this, ValueSet);
   }
 
@@ -32,27 +99,18 @@ export class ValueSet<E> implements Iterable<E> {
    */
   static of<E>(values: Iterable<E>): ValueSet<E> {
     const given = (Array.isArray(values) ? elements(values, "the values") : [...values]) as readonly E[];
-    const members: E[] = [];
-    const keys = new Set<string>();
-    const comparison = new Comparison();
+    const index = new SameIndex<E>();
+    const same = sameRun();
     for (const value of given) {
-      const key = keyOf(value);
-      if (key !== undefined) {
-        if (keys.has(key)) {
-          continue;
-        }
-        keys.add(key);
-      } else if (members.some((member) => comparison.same(member, value))) {
-        continue;
-      }
-      members.push(value);
+      index.add(value, same);
     }
-    return new ValueSet(token, Object.freeze(members), keys);
+    return new ValueSet(token, index);
   }
 
   static {
     tagged(this, "ValueSet");
     membersIn = (set) => set.#members;
+    indexIn = (set) => set.#index;
   }
 
   get size(): number {
@@ -61,8 +119,7 @@ export class ValueSet<E> implements Iterable<E> {
 
   /** Whether `value` is a member. */
   has(value: E): boolean {
-    const key = keyOf(value);
-    return key !== undefined ? this.#keys.has(key) : includesSame(this.#members, value);
+    return this.#index.classOf(value, sameRun()) >= 0;
   }
 
   [Symbol.iterator](): Iterator<E> {
@@ -87,4 +144,9 @@ export class ValueSet<E> implements Iterable<E> {
 /** The members of `set`, in order, read by the class `ValueSet` itself. */
 export function valueSetMembers(set: ValueSet<unknown>): readonly unknown[] {
   return membersIn(set);
+}
+
+/** The index of the members of `set`, read by the class `ValueSet` itself. */
+export function valueSetIndex(set: ValueSet<unknown>): SameIndex<unknown> {
+  return indexIn(set);
 }

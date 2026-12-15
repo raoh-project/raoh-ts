@@ -9,8 +9,8 @@ import { GETTER, callFunction, elementAt, inWords, inheritedProperty, nameOf } f
 import { Float, compareFloats } from "./float.ts";
 import { type Issues, issuesOf } from "./issue.ts";
 import { HEIGHT, type Holder, eachMember, eachSetMember, holdsOthers, lexemeText, metaKindOf, partsOf } from "./metadata.ts";
-import { ValueSet, valueSetMembers } from "./set.ts";
-import type { Temporal } from "./temporal.ts";
+import { ValueSet, valueSetIndex, valueSetMembers } from "./set.ts";
+import { type Temporal, temporalKey } from "./temporal.ts";
 import { carriesLibraryTag, isExactly, madeBy } from "./copy.ts";
 import { components } from "./graph.ts";
 
@@ -43,6 +43,18 @@ export function same(a: unknown, b: unknown): boolean {
 export function includesSame(values: readonly unknown[], value: unknown): boolean {
   const comparison = new Comparison();
   return values.some((each) => comparison.same(each, value));
+}
+
+/** Whether two values are the same, as one comparison run asks it. */
+export type Sameness = (a: unknown, b: unknown) => boolean;
+
+/**
+ * `same` as one comparison run asks it, the run made the first time it is asked, so that a question
+ * a key answers makes no run.
+ */
+export function sameRun(): Sameness {
+  let comparison: Comparison | undefined;
+  return (a, b) => (comparison ??= new Comparison()).same(a, b);
 }
 
 declare const COMPARAND: unique symbol;
@@ -209,15 +221,13 @@ export class Comparison {
         break;
       }
       case "set": {
-        // A ValueSet holds each of its members once.
+        // A ValueSet holds each of its members once, and finds one by its key where it has one.
         const x = valueSetMembers(a as ValueSet<unknown>);
-        const y = valueSetMembers(b as ValueSet<unknown>);
-        found = x.length === y.length;
+        const y = valueSetIndex(b as ValueSet<unknown>);
+        const sameAsMember = (member: unknown, value: unknown): boolean => this.#same(value, member);
+        found = x.length === y.size;
         for (let i = 0; found && i < x.length; i += 1) {
-          found = false;
-          for (let j = 0; !found && j < y.length; j += 1) {
-            found = this.#same(x[i], y[j]);
-          }
+          found = y.classOf(x[i], sameAsMember) >= 0;
         }
         break;
       }
@@ -423,13 +433,21 @@ export function keyOf(value: unknown): string | undefined {
       if (value === null) {
         return "z";
       }
-      if (isExactly(value, Decimal)) {
-        return `d${value.coefficient}:${value.scale}`;
+      switch (metaKindOf(value)) {
+        case "decimal":
+          return `d${(value as Decimal).coefficient}:${(value as Decimal).scale}`;
+        case "float": {
+          const { width, value: held } = value as Float;
+          return `f${width}:${Object.is(held, -0) ? "-0" : held}`;
+        }
+        case "lexeme":
+          // A JSON number kept as written is the same as another written alike.
+          return `x${lexemeText(value as object)}`;
+        case "temporal":
+          return temporalKey(value as Temporal);
+        default:
+          return undefined;
       }
-      if (isExactly(value, Float)) {
-        return `f${value.width}:${Object.is(value.value, -0) ? "-0" : value.value}`;
-      }
-      return undefined;
   }
 }
 

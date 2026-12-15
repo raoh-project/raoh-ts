@@ -7,9 +7,10 @@ import { elements, number, text, texts } from "./arguments.ts";
 import { inWords } from "./data.ts";
 import { kindOf, lexemeOf } from "./input.ts";
 import { Issue, type Result, failed, ok } from "./issue.ts";
-import { compareValues, includesSame, messageForm } from "./meta.ts";
+import { compareValues, messageForm, sameRun } from "./meta.ts";
 import { admittedScalar, admittedValue } from "./metadata.ts";
 import { type Form, isWhiteSpace, lowercase, normalize, readPattern, uppercase } from "@raoh/notation-199x";
+import { SameIndex } from "./set.ts";
 import { Instant, LocalDate, LocalDateTime, LocalTime, OffsetDateTime, type Temporal } from "./temporal.ts";
 import { isCuid, isEmail, isIpv4, isIpv6, isUlid, isUuid, uriParts } from "./text.ts";
 
@@ -124,11 +125,10 @@ export class StringDecoder extends Chain<string> {
     // Read once, here: changing the array afterwards changes neither what is allowed nor what an
     // issue lists.
     const values = texts(allowed, "the allowed strings");
-    distinct(values);
-    const held = new Set(values);
+    const held = distinct(values);
     const sorted = admittedValue(values.sort(compareValues), "the allowed strings");
     return this.check(
-      (s) => (held.has(s) ? undefined : new Issue("not_allowed", { meta: { allowed: sorted, actual: s } })),
+      (s) => (held.classOf(s, sameRun()) >= 0 ? undefined : new Issue("not_allowed", { meta: { allowed: sorted, actual: s } })),
       message,
     );
   }
@@ -516,11 +516,10 @@ export abstract class BoundedDecoder<T> extends Chain<T> {
   protected allowing(allowed: readonly T[], message: string | undefined): this {
     const a = this.arithmetic;
     const values = elements(allowed, "the allowed values").map((v) => this.#bound(v as T, "an allowed value").value);
-    const held = values.map((v) => a.meta(v));
-    distinct(held);
+    const held = distinct(values.map((v) => a.meta(v)));
     const sorted = admittedValue(values.sort((x, y) => a.compare(x, y)).map((v) => a.meta(v)), "the allowed values");
     return this.check(
-      (v) => (includesSame(held, a.meta(v)) ? undefined : new Issue("not_allowed", { meta: { allowed: sorted, actual: a.meta(v) } })),
+      (v) => (held.classOf(a.meta(v), sameRun()) >= 0 ? undefined : new Issue("not_allowed", { meta: { allowed: sorted, actual: a.meta(v) } })),
       message,
     );
   }
@@ -543,12 +542,21 @@ function outOfRange(kind: string, meta: Record<string, unknown>): Issue {
   return new Issue("out_of_range", { messageKey: `out_of_range.${kind}`, meta });
 }
 
-function distinct(values: readonly unknown[]): void {
-  values.forEach((value, i) => {
-    if (includesSame(values.slice(0, i), value)) {
+/**
+ * The allowed values, each told from the others as the value model tells them.
+ *
+ * @throws {RangeError} where two of them are the same
+ */
+function distinct(values: readonly unknown[]): SameIndex<unknown> {
+  const held = new SameIndex<unknown>();
+  const same = sameRun();
+  for (const value of values) {
+    const size = held.size;
+    if (held.add(value, same) < size) {
       throw new RangeError(`${messageForm(value)} is allowed twice`);
     }
-  });
+  }
+  return held;
 }
 
 const INT32: Arithmetic<number> = {

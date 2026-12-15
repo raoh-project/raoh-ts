@@ -11,10 +11,14 @@ import {
   Field,
   Float,
   Issue,
+  Instant,
   Issues,
   JsonNumber,
   ListDecoder,
   LocalDate,
+  LocalDateTime,
+  LocalTime,
+  OffsetDateTime,
   lazy,
   Messages,
   Path,
@@ -39,6 +43,7 @@ import {
   ok,
   oneOf,
   optionalNullableField,
+  parse,
   presentWith,
   recoverWith,
   type Result,
@@ -182,6 +187,168 @@ test("compares sets and maps of the model by their members, each counted once", 
   };
   assert.equal(same(shared(new Leaf()), shared(new Leaf())), false);
   assert.ok(asked <= 2, `asked ${asked} times`);
+});
+
+/** How many times `method` of `prototype` runs while `run` does. */
+function callsOf(prototype: object, method: string, run: () => void): number {
+  const original = Object.getOwnPropertyDescriptor(prototype, method) as PropertyDescriptor;
+  let calls = 0;
+  Object.defineProperty(prototype, method, {
+    ...original,
+    value(this: unknown, ...args: unknown[]) {
+      calls += 1;
+      return (original.value as Function).apply(this, args);
+    },
+  });
+  try {
+    run();
+  } finally {
+    Object.defineProperty(prototype, method, original);
+  }
+  return calls;
+}
+
+// A value with a key is found by its key, so a set of scalars, given where a decoder is made or
+// read from its input, is never compared pair by pair; 300 values is enough to show a pairwise scan,
+// which runs tens of thousands of comparisons for them.
+const SCALARS = Array.from({ length: 300 }, (_, i) => i);
+const comparisonsIn = (run: () => void): number => callsOf(Comparison.prototype, "same", run);
+
+test("tells the values oneOf allows apart, and finds one, by its key", () => {
+  const names = SCALARS.map(String);
+  assert.equal(comparisonsIn(() => string().oneOf(names)), 0, "the allowed strings were compared pair by pair");
+  let ints = int();
+  assert.equal(comparisonsIn(() => {
+    ints = int().oneOf(SCALARS);
+  }), 0, "the allowed ints were compared pair by pair");
+  assert.equal(comparisonsIn(() => {
+    for (const each of SCALARS) {
+      assert.equal(ints.decode(each).issues, undefined);
+    }
+  }), 0, "an int was looked for among the allowed ones by comparison");
+  assert.deepEqual(ints.decode(-1).issues?.list[0]?.meta.allowed, SCALARS);
+
+  // -0 and +0 are two values, every NaN one.
+  assert.doesNotThrow(() => float().oneOf([0, -0]));
+  assert.throws(() => float().oneOf([Number.NaN, Number.NaN]), { name: "RangeError", message: /allowed twice/ });
+  assert.throws(() => long().oneOf([1n, 2n, 1n]), { name: "RangeError", message: /allowed twice/ });
+  assert.equal(float().oneOf([0]).decode(-0).issues?.list[0]?.code, "not_allowed");
+});
+
+test("looks for the elements containsAll requires by their keys, and says which are missing as it was given them", () => {
+  const all = list(int()).containsAll(SCALARS);
+  const reversed = [...SCALARS].reverse();
+  assert.equal(comparisonsIn(() => assert.equal(all.decode(reversed).issues, undefined)), 0, "the list was compared with each required element");
+  const some = list(int()).containsAll([3, 1, 3, 2]);
+  assert.deepEqual(some.decode([2]).issues?.list[0]?.meta, { expected: [3, 1, 3, 2], missing: [3, 1, 3] });
+  const missing = list(float()).containsAll([0, -0]).decode([0]).issues?.list[0]?.meta.missing as readonly Float[];
+  assert.ok(missing.length === 1 && Object.is(missing[0]?.value, -0));
+});
+
+test("finds a temporal value and a JSON number by its key, which holds every part sameness reads", () => {
+  const dates = SCALARS.map((i) => `${2000 + i}-01-01`);
+  const read = list(string().date());
+  const required = dates.map((text) => LocalDate.parse(text) as LocalDate);
+  const all = read.containsAll(required);
+  assert.equal(comparisonsIn(() => assert.equal(all.decode([...dates].reverse()).issues, undefined)), 0, "the dates were compared with each required one");
+  assert.equal(comparisonsIn(() => assert.equal(read.unique().decode(dates).issues, undefined)), 0, "the dates were compared pair by pair");
+  assert.equal(comparisonsIn(() => assert.equal(read.toSet().decode(dates).value?.size, SCALARS.length)), 0, "the set of dates was made pair by pair");
+  const numbers = parse(`[${SCALARS.join(",")}]`) as unknown[];
+  const anything = list(decoder((input) => ok(input)));
+  assert.equal(comparisonsIn(() => assert.equal(anything.unique().decode(numbers).issues, undefined)), 0, "the JSON numbers were compared pair by pair");
+
+  // Two offset date-times at one instant and different offsets are different values; a date and the
+  // date-time at its midnight are of different kinds; times a nanosecond apart differ.
+  const made = () => [
+    OffsetDateTime.parse("2024-01-01T09:00Z"),
+    OffsetDateTime.parse("2024-01-01T10:00+01:00"),
+    LocalDate.parse("2024-01-01"),
+    LocalDateTime.parse("2024-01-01T00:00"),
+    LocalTime.parse("10:00:00.000000001"),
+    LocalTime.parse("10:00:00.000000002"),
+    Instant.parse("2024-01-01T09:00:00Z"),
+  ];
+  assert.equal(ValueSet.of(made()).size, 7);
+  assert.equal(ValueSet.of([...made(), ...made()]).size, 7);
+  const offsets = list(string().offsetDateTime()).unique();
+  assert.equal(offsets.decode(["2024-01-01T09:00Z", "2024-01-01T10:00+01:00"]).issues, undefined);
+  assert.equal(offsets.decode(["2024-01-01T09:00Z", "2024-01-01T09:00+00:00"]).issues?.list[0]?.code, "duplicate_element");
+  assert.equal(anything.unique().decode(parse("[1.5, 1.50]")).issues, undefined);
+  assert.equal(anything.unique().decode(parse("[1.5, 1.5]")).issues?.list[0]?.code, "duplicate_element");
+});
+
+test("tells the members of two sets apart by their keys when it compares the sets", () => {
+  // A comparison of two sets reads what they hold, and makes a set of each: the time it takes is
+  // that of making a set, not of comparing each member of one with each of the other.
+  const n = 2000;
+  const given = Array.from({ length: n }, (_, i) => i);
+  const a = new Set(given);
+  const b = new Set([...given].reverse());
+  const fastest = (run: () => void): number => {
+    let best = Number.POSITIVE_INFINITY;
+    for (let i = 0; i < 5; i += 1) {
+      const started = performance.now();
+      run();
+      best = Math.min(best, performance.now() - started);
+    }
+    return best;
+  };
+  const making = fastest(() => ValueSet.of(given));
+  const comparing = fastest(() => assert.equal(same(a, b), true));
+  assert.ok(comparing < 20 * making, `comparing took ${comparing} ms, making one set ${making} ms`);
+  assert.equal(same(ValueSet.of([0]), ValueSet.of([-0])), false);
+  assert.equal(same(new Set([Number.NaN, 1]), new Set([1, 0 / 0])), true);
+});
+
+test("finds a member that has changed since the set was made by what it holds now", () => {
+  const value = { id: 1 };
+  const set = ValueSet.of([value]);
+  value.id = 2;
+  assert.equal(set.has(value), true);
+  assert.equal(set.has({ id: 2 }), true);
+  assert.equal(set.has({ id: 1 }), false);
+  // A list that held itself when the set was made and no longer does is the empty list.
+  const held: unknown[] = [];
+  held.push(held);
+  const holding = ValueSet.of([held]);
+  held.pop();
+  assert.equal(holding.has(held), true);
+  assert.equal(holding.has([]), true);
+});
+
+test("compares each element containsAll requires that has no key with the list as it is at each decode", () => {
+  class Count {
+    n: number;
+    constructor(n: number) {
+      this.n = n;
+    }
+    equals(other: unknown): boolean {
+      return other instanceof Count && other.n === this.n;
+    }
+  }
+  const anything = list(decoder((input) => ok(input)));
+  const one = new Count(1);
+  const changed = new Count(1);
+  const ones = anything.containsAll([one, changed]);
+  changed.n = 2;
+  assert.equal((ones.decode([one]).issues?.list[0]?.meta.missing as unknown[]).length, 1);
+  assert.equal((ones.decode([changed]).issues?.list[0]?.meta.missing as unknown[]).length, 1);
+  const two = new Count(2);
+  const oneAndTwo = anything.containsAll([one, two]);
+  two.n = 1;
+  assert.equal(oneAndTwo.decode([two]).issues, undefined);
+});
+
+test("reports a member unknown once however many strict decoders it is nested in, finding what was reported by its path", () => {
+  const input = { a: 0, ...Object.fromEntries(SCALARS.map((i) => [`m${i}`, i])) };
+  const nested = strict(strict(object(field("a", int())), ["a"]), ["a"]);
+  let issues: readonly Issue[] = [];
+  const asked = callsOf(Path.prototype, "equals", () => {
+    issues = nested.decode(input).issues?.list ?? [];
+  });
+  assert.equal(asked, 0, "each member was looked for among the issues by comparing paths");
+  assert.equal(issues.length, SCALARS.length);
+  assert.deepEqual(issues.map((issue) => issue.path.toString()), SCALARS.map((i) => `/m${i}`));
 });
 
 test("compares a value that holds itself or nests without bound as itself alone, and still reports it", () => {

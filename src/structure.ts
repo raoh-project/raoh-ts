@@ -21,11 +21,11 @@ import {
 import { elementsOf, isObject, kindOf, memberOf, membersOf } from "./input.ts";
 import { type Failed, Issue, Issues, type Result, failed, ok } from "./issue.ts";
 import { GETTER, boundTo, eachEntryOf, elementAt, inheritedProperty, isMap, isRecord, ownProperties } from "./data.ts";
-import { type Comparand, Comparison, comparand, compareCodePoints, includesSame, keyOf } from "./meta.ts";
+import { type Comparand, Comparison, comparand, compareCodePoints, includesSame, keyOf, sameRun } from "./meta.ts";
 import { described, describedMeta } from "./metadata.ts";
 import { type Path, pathArgument } from "./path.ts";
 import { string } from "./scalars.ts";
-import { ValueSet, valueSetMembers } from "./set.ts";
+import { SameIndex, ValueSet, valueSetMembers } from "./set.ts";
 
 const REQUIRED = new Issue("required");
 
@@ -174,9 +174,28 @@ export class ListDecoder<E> extends Chain<E[]> {
     if (required.length === 0) {
       throw new RangeError("containsAll takes at least one element");
     }
+    // The required elements that have a key, as classes of the same, so that each element of a
+    // list is looked for once among them by its key. One without a key may hold a value outside the
+    // model, which can change after the decoder is made, so it is compared with the list's elements
+    // at each decode, as `contains` compares its one, and is in no class (-1).
+    const classes = new SameIndex<Comparand>();
+    const sameAtBuild = sameRun();
+    const classOf = required.map(({ compared }) => (keyOf(compared) === undefined ? -1 : classes.add(compared, sameAtBuild)));
     return this.check((list) => {
       const comparison = new Comparison();
-      const missing = required.filter(({ compared }) => !list.some((each) => comparison.same(each, compared)));
+      // An element of the list is compared with a required one, as `contains` compares them.
+      const sameAsRequired = (member: unknown, value: unknown): boolean => comparison.same(value, member);
+      const found = new Set<number>();
+      for (let i = 0; i < list.length && found.size < classes.size; i += 1) {
+        const at = classes.classOf(list[i], sameAsRequired);
+        if (at >= 0) {
+          found.add(at);
+        }
+      }
+      const missing = required.filter(({ compared }, i) => {
+        const at = classOf[i] as number;
+        return at < 0 ? !list.some((each) => comparison.same(each, compared)) : !found.has(at);
+      });
       return missing.length > 0
         ? new Issue("missing_elements", {
           meta: describedMeta({ expected: required.map((r) => r.expected), missing: missing.map((r) => r.expected) }),
@@ -609,13 +628,17 @@ export function strict<T>(inner: Decoder<T>, known: readonly string[]): Decoder<
       return read;
     }
     const before = read.issues?.list ?? [];
+    // The paths `inner` reported unknown, as the pointers they write, which tell paths apart as
+    // their segments do; read the first time a member is not known.
+    let reported: Set<string> | undefined;
     const unknown: Issue[] = [];
     for (const [name] of membersOf(input)) {
       if (knownNames.has(name)) {
         continue;
       }
       const at = path.child(name);
-      if (before.some((issue) => issue.messageKey === "unknown_field" && issue.path.equals(at))) {
+      reported ??= new Set(before.filter((issue) => issue.messageKey === "unknown_field").map((issue) => issue.path.toString()));
+      if (reported.has(at.toString())) {
         continue;
       }
       unknown.push(new Issue("unknown_field", { meta: { field: name } }).under(at));
