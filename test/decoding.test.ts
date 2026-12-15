@@ -7,6 +7,8 @@ import { extname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { test } from "node:test";
 import {
+  asArray,
+  asObject,
   Chain,
   Decimal,
   type Decoder,
@@ -225,6 +227,44 @@ test("quotes text from the input in an exception's message, read back up to the 
     String.raw`raw JSON "\"a\\\"\\n\u{202e}\"" is not a number, and only a number is read from raw JSON`,
   );
   assert.equal(messageOf(() => new JsonNumber(name)), `${named} is not a JSON number`);
+});
+
+test("asArray and asObject read an array and an object as a decoder reads them, and refuse what it refuses", () => {
+  const number = new JsonNumber("1.50");
+  assert.deepEqual(asArray([1, number, null]), [1, number, null]);
+  assert.equal(asArray({}), undefined);
+  assert.equal(asArray("[]"), undefined);
+  assert.equal(asArray(undefined), undefined);
+  // What an array of a class of the program's does in `map` or its iterator is code, and no element.
+  class Loud extends Array<unknown> {
+    override map<U>(): U[] {
+      throw new Error("map ran");
+    }
+    override *[Symbol.iterator](): ArrayIterator<unknown> {
+      throw new Error("the iterator ran");
+    }
+  }
+  const loud = new Loud();
+  loud.push(1, 2);
+  assert.deepEqual(asArray(loud), [1, 2]);
+  assert.deepEqual(list(int()).decode(loud).value, [1, 2]);
+
+  const holed = [1, , 3];
+  const gotten = Object.defineProperty([1, 2], 1, { get: () => 2 });
+  for (const refused of [holed, gotten, new Date(0), new Set([1])]) {
+    assert.throws(() => asArray(refused), TypeError);
+    assert.throws(() => list(int()).decode(refused), TypeError);
+  }
+
+  assert.deepEqual(asObject({ a: 1, b: undefined, c: number }), [["a", 1], ["c", number]]);
+  assert.deepEqual(asObject(new Map<string, unknown>([["b", 2], ["a", 1]])), [["b", 2], ["a", 1]]);
+  assert.equal(asObject([]), undefined);
+  assert.equal(asObject(1), undefined);
+  const getter = Object.defineProperty({}, "a", { enumerable: true, get: () => 1 });
+  for (const refused of [getter, new Map<unknown, unknown>([[1, 1]]), new Date(0)]) {
+    assert.throws(() => asObject(refused), TypeError);
+    assert.throws(() => dict(int()).decode(refused), TypeError);
+  }
 });
 
 test("writes an issue as JSON whatever its metadata holds, every number as the number it is", () => {
