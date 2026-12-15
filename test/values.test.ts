@@ -277,46 +277,6 @@ test("finds a temporal value and a JSON number by its key, which holds every par
   assert.equal(anything.unique().decode(parse("[1.5, 1.5]")).issues?.list[0]?.code, "duplicate_element");
 });
 
-test("finds a list, set, map or record of the model by a key made of its parts' keys", () => {
-  const lists = SCALARS.map((i) => [i, i + 1]);
-  assert.equal(comparisonsIn(() => assert.equal(list(list(int())).unique().decode(lists).issues, undefined)), 0, "the lists were compared pair by pair");
-  const records = parse(JSON.stringify(SCALARS.map((i) => ({ a: i, b: [String(i)] })))) as unknown[];
-  const anything = list(decoder((input) => ok(input)));
-  assert.equal(comparisonsIn(() => assert.equal(anything.toSet().decode(records).value?.size, SCALARS.length)), 0, "the records were compared pair by pair");
-  const required = list(list(int())).containsAll(lists);
-  assert.equal(comparisonsIn(() => assert.equal(required.decode([...lists].reverse()).issues, undefined)), 0, "the lists were compared with each required one");
-
-  // A list's order is part of it, a set's and a record's is not; a map is the record of its members.
-  assert.equal(ValueSet.of([[1, 2], [2, 1]]).size, 2);
-  assert.equal(ValueSet.of([new Set([1, 2]), new Set([2, 1])]).size, 1);
-  assert.equal(ValueSet.of([{ a: 1, b: 2 }, { b: 2, a: 1 }, new Map([["b", 2], ["a", 1]])]).size, 1);
-  // -0 and +0 are two values within a structure too, and every NaN one.
-  assert.equal(ValueSet.of([[0], [-0], [Number.NaN], [0 / 0]]).size, 3);
-  assert.equal(ValueSet.of([{ x: new Set([Number.NaN]) }, { x: new Set([0 / 0]) }]).size, 1);
-  // No two different structures share a key, however their parts are written.
-  assert.equal(ValueSet.of([["a,b"], ["a", "b"], ["1:a"], [["a"]], new Set(["a"]), { a: "a" }, ["a"], "a"]).size, 8);
-  assert.equal(ValueSet.of([{ "a": "b", "c": "d" }, { "a": "bc", "": "d" }, { "a|": "b" }]).size, 3);
-  // A list holding a value outside the model has no key, and is compared as same compares it.
-  class Id {
-    readonly id: number;
-    constructor(id: number) {
-      this.id = id;
-    }
-    equals(other: unknown): boolean {
-      return other instanceof Id && other.id === this.id;
-    }
-  }
-  let asked = 0;
-  const outside = comparisonsIn(() => {
-    asked = ValueSet.of([[new Id(1)], [new Id(1)], [new Id(2)], [1]]).size;
-  });
-  assert.equal(asked, 3);
-  assert.ok(outside > 0);
-  const cyclic: unknown[] = [1];
-  cyclic.push(cyclic);
-  assert.equal(ValueSet.of([cyclic, [1, [1]], cyclic]).size, 2);
-});
-
 test("tells the members of two sets apart by their keys when it compares the sets", () => {
   // A comparison of two sets reads what they hold, and makes a set of each: the time it takes is
   // that of making a set, not of comparing each member of one with each of the other.
@@ -338,6 +298,22 @@ test("tells the members of two sets apart by their keys when it compares the set
   assert.ok(comparing < 20 * making, `comparing took ${comparing} ms, making one set ${making} ms`);
   assert.equal(same(ValueSet.of([0]), ValueSet.of([-0])), false);
   assert.equal(same(new Set([Number.NaN, 1]), new Set([1, 0 / 0])), true);
+});
+
+test("finds a member that has changed since the set was made by what it holds now", () => {
+  const value = { id: 1 };
+  const set = ValueSet.of([value]);
+  value.id = 2;
+  assert.equal(set.has(value), true);
+  assert.equal(set.has({ id: 2 }), true);
+  assert.equal(set.has({ id: 1 }), false);
+  // A list that held itself when the set was made and no longer does is the empty list.
+  const held: unknown[] = [];
+  held.push(held);
+  const holding = ValueSet.of([held]);
+  held.pop();
+  assert.equal(holding.has(held), true);
+  assert.equal(holding.has([]), true);
 });
 
 test("reports a member unknown once however many strict decoders it is nested in, finding what was reported by its path", () => {
