@@ -184,6 +184,97 @@ test("compares sets and maps of the model by their members, each counted once", 
   assert.ok(asked <= 2, `asked ${asked} times`);
 });
 
+/** How many times `method` of `prototype` runs while `run` does. */
+function callsOf(prototype: object, method: string, run: () => void): number {
+  const original = Object.getOwnPropertyDescriptor(prototype, method) as PropertyDescriptor;
+  let calls = 0;
+  Object.defineProperty(prototype, method, {
+    ...original,
+    value(this: unknown, ...args: unknown[]) {
+      calls += 1;
+      return (original.value as Function).apply(this, args);
+    },
+  });
+  try {
+    run();
+  } finally {
+    Object.defineProperty(prototype, method, original);
+  }
+  return calls;
+}
+
+// A value with a key is found by its key, so a set of scalars, given where a decoder is made or
+// read from its input, is never compared pair by pair; 300 values is enough to show a pairwise scan,
+// which runs tens of thousands of comparisons for them.
+const SCALARS = Array.from({ length: 300 }, (_, i) => i);
+const comparisonsIn = (run: () => void): number => callsOf(Comparison.prototype, "same", run);
+
+test("tells the values oneOf allows apart, and finds one, by its key", () => {
+  const names = SCALARS.map(String);
+  assert.equal(comparisonsIn(() => string().oneOf(names)), 0, "the allowed strings were compared pair by pair");
+  let ints = int();
+  assert.equal(comparisonsIn(() => {
+    ints = int().oneOf(SCALARS);
+  }), 0, "the allowed ints were compared pair by pair");
+  assert.equal(comparisonsIn(() => {
+    for (const each of SCALARS) {
+      assert.equal(ints.decode(each).issues, undefined);
+    }
+  }), 0, "an int was looked for among the allowed ones by comparison");
+  assert.deepEqual(ints.decode(-1).issues?.list[0]?.meta.allowed, SCALARS);
+
+  // -0 and +0 are two values, every NaN one.
+  assert.doesNotThrow(() => float().oneOf([0, -0]));
+  assert.throws(() => float().oneOf([Number.NaN, Number.NaN]), { name: "RangeError", message: /allowed twice/ });
+  assert.throws(() => long().oneOf([1n, 2n, 1n]), { name: "RangeError", message: /allowed twice/ });
+  assert.equal(float().oneOf([0]).decode(-0).issues?.list[0]?.code, "not_allowed");
+});
+
+test("looks for the elements containsAll requires by their keys, and says which are missing as it was given them", () => {
+  const all = list(int()).containsAll(SCALARS);
+  const reversed = [...SCALARS].reverse();
+  assert.equal(comparisonsIn(() => assert.equal(all.decode(reversed).issues, undefined)), 0, "the list was compared with each required element");
+  const some = list(int()).containsAll([3, 1, 3, 2]);
+  assert.deepEqual(some.decode([2]).issues?.list[0]?.meta, { expected: [3, 1, 3, 2], missing: [3, 1, 3] });
+  const missing = list(float()).containsAll([0, -0]).decode([0]).issues?.list[0]?.meta.missing as readonly Float[];
+  assert.ok(missing.length === 1 && Object.is(missing[0]?.value, -0));
+});
+
+test("tells the members of two sets apart by their keys when it compares the sets", () => {
+  // A comparison of two sets reads what they hold, and makes a set of each: the time it takes is
+  // that of making a set, not of comparing each member of one with each of the other.
+  const n = 2000;
+  const given = Array.from({ length: n }, (_, i) => i);
+  const a = new Set(given);
+  const b = new Set([...given].reverse());
+  const fastest = (run: () => void): number => {
+    let best = Number.POSITIVE_INFINITY;
+    for (let i = 0; i < 5; i += 1) {
+      const started = performance.now();
+      run();
+      best = Math.min(best, performance.now() - started);
+    }
+    return best;
+  };
+  const making = fastest(() => ValueSet.of(given));
+  const comparing = fastest(() => assert.equal(same(a, b), true));
+  assert.ok(comparing < 20 * making, `comparing took ${comparing} ms, making one set ${making} ms`);
+  assert.equal(same(ValueSet.of([0]), ValueSet.of([-0])), false);
+  assert.equal(same(new Set([Number.NaN, 1]), new Set([1, 0 / 0])), true);
+});
+
+test("reports a member unknown once however many strict decoders it is nested in, finding what was reported by its path", () => {
+  const input = { a: 0, ...Object.fromEntries(SCALARS.map((i) => [`m${i}`, i])) };
+  const nested = strict(strict(object(field("a", int())), ["a"]), ["a"]);
+  let issues: readonly Issue[] = [];
+  const asked = callsOf(Path.prototype, "equals", () => {
+    issues = nested.decode(input).issues?.list ?? [];
+  });
+  assert.equal(asked, 0, "each member was looked for among the issues by comparing paths");
+  assert.equal(issues.length, SCALARS.length);
+  assert.deepEqual(issues.map((issue) => issue.path.toString()), SCALARS.map((i) => `/m${i}`));
+});
+
 test("compares a value that holds itself or nests without bound as itself alone, and still reports it", () => {
   const value: Record<string, unknown> = {};
   value.self = value;
