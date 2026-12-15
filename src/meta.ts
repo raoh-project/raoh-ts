@@ -414,8 +414,10 @@ class Kept {
 }
 
 /**
- * A key two values share exactly when they are the same value, for the scalars that have one;
- * `undefined` for a value that has to be compared with {@link same}.
+ * A key two values share exactly when they are the same value: for every scalar of the model, and
+ * for a list, set, map or record of the model that holds only values with a key. `undefined` for a
+ * value that has to be compared with {@link same}: a value outside the model, issues, and what holds
+ * one.
  */
 export function keyOf(value: unknown): string | undefined {
   switch (typeof value) {
@@ -445,10 +447,92 @@ export function keyOf(value: unknown): string | undefined {
           return `x${lexemeText(value as object)}`;
         case "temporal":
           return temporalKey(value as Temporal);
+        case "list":
+        case "set":
+        case "map":
+        case "record":
+          // What the value holds as a comparison reads it: a copy where it is a value of the model,
+          // and itself kept, which has no key, where it is not.
+          return structureKey(new Comparison().comparand(value));
         default:
           return undefined;
       }
   }
+}
+
+/**
+ * The longest key a structure is given. A structure that holds one value in many places can have a
+ * key far longer than the structure; past this one it has none, and is compared with `same`, which
+ * gives what its key would.
+ */
+const KEY_LENGTH = 1 << 20;
+
+/** The key of each comparand of a list, set or record, `null` where it has none, made once. */
+const STRUCTURE_KEYS = new WeakMap<object, string | null>();
+
+/**
+ * The key of `held`, a comparand: for a list, set or record of the model, its kind, how many values
+ * it holds, and the key of each, each part written after its length so that no two values share a
+ * key; a set's members, and a record's names, in the order of their keys, since their order is no
+ * part of the value. A map's comparand is a record. `undefined` where `held` is outside the model,
+ * or holds a value that has no key, or where its key would be longer than {@link KEY_LENGTH}.
+ */
+function structureKey(held: unknown): string | undefined {
+  const kind = metaKindOf(held);
+  if (kind === undefined || !holdsOthers(kind)) {
+    // A value kept as itself, or one a comparand holds as it is.
+    return kind === undefined ? undefined : keyOf(held);
+  }
+  const holder = held as object;
+  const known = STRUCTURE_KEYS.get(holder);
+  if (known !== undefined) {
+    return known ?? undefined;
+  }
+  let key: string | undefined;
+  if (kind === "list" || kind === "set") {
+    const parts: string[] = [];
+    for (const each of kind === "list" ? (holder as readonly unknown[]) : valueSetMembers(holder as ValueSet<unknown>)) {
+      const part = keyOfHeld(each);
+      if (part === undefined) {
+        break;
+      }
+      parts.push(part);
+    }
+    const count = kind === "list" ? (holder as readonly unknown[]).length : (holder as ValueSet<unknown>).size;
+    if (parts.length === count) {
+      if (kind === "set") {
+        parts.sort();
+      }
+      key = `${kind === "list" ? "[" : "<"}${count}|${parts.map(lengthFirst).join("")}`;
+    }
+  } else {
+    const names = Object.keys(holder).sort();
+    const parts: string[] = [];
+    for (const name of names) {
+      const part = keyOfHeld((holder as Readonly<Record<string, unknown>>)[name]);
+      if (part === undefined) {
+        break;
+      }
+      parts.push(lengthFirst(name), lengthFirst(part));
+    }
+    if (parts.length === names.length * 2) {
+      key = `{${names.length}|${parts.join("")}`;
+    }
+  }
+  if (key !== undefined && key.length > KEY_LENGTH) {
+    key = undefined;
+  }
+  STRUCTURE_KEYS.set(holder, key ?? null);
+  return key;
+}
+
+/** The key of a value a comparand holds, itself a comparand. */
+function keyOfHeld(value: unknown): string | undefined {
+  return typeof value === "object" && value !== null ? structureKey(value) : keyOf(value);
+}
+
+function lengthFirst(part: string): string {
+  return `${part.length}:${part}`;
 }
 
 /**
