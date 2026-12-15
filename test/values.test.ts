@@ -11,10 +11,14 @@ import {
   Field,
   Float,
   Issue,
+  Instant,
   Issues,
   JsonNumber,
   ListDecoder,
   LocalDate,
+  LocalDateTime,
+  LocalTime,
+  OffsetDateTime,
   lazy,
   Messages,
   Path,
@@ -39,6 +43,7 @@ import {
   ok,
   oneOf,
   optionalNullableField,
+  parse,
   presentWith,
   recoverWith,
   type Result,
@@ -238,6 +243,38 @@ test("looks for the elements containsAll requires by their keys, and says which 
   assert.deepEqual(some.decode([2]).issues?.list[0]?.meta, { expected: [3, 1, 3, 2], missing: [3, 1, 3] });
   const missing = list(float()).containsAll([0, -0]).decode([0]).issues?.list[0]?.meta.missing as readonly Float[];
   assert.ok(missing.length === 1 && Object.is(missing[0]?.value, -0));
+});
+
+test("finds a temporal value and a JSON number by its key, which holds every part sameness reads", () => {
+  const dates = SCALARS.map((i) => `${2000 + i}-01-01`);
+  const read = list(string().date());
+  const required = dates.map((text) => LocalDate.parse(text) as LocalDate);
+  const all = read.containsAll(required);
+  assert.equal(comparisonsIn(() => assert.equal(all.decode([...dates].reverse()).issues, undefined)), 0, "the dates were compared with each required one");
+  assert.equal(comparisonsIn(() => assert.equal(read.unique().decode(dates).issues, undefined)), 0, "the dates were compared pair by pair");
+  assert.equal(comparisonsIn(() => assert.equal(read.toSet().decode(dates).value?.size, SCALARS.length)), 0, "the set of dates was made pair by pair");
+  const numbers = parse(`[${SCALARS.join(",")}]`) as unknown[];
+  const anything = list(decoder((input) => ok(input)));
+  assert.equal(comparisonsIn(() => assert.equal(anything.unique().decode(numbers).issues, undefined)), 0, "the JSON numbers were compared pair by pair");
+
+  // Two offset date-times at one instant and different offsets are different values; a date and the
+  // date-time at its midnight are of different kinds; times a nanosecond apart differ.
+  const made = () => [
+    OffsetDateTime.parse("2024-01-01T09:00Z"),
+    OffsetDateTime.parse("2024-01-01T10:00+01:00"),
+    LocalDate.parse("2024-01-01"),
+    LocalDateTime.parse("2024-01-01T00:00"),
+    LocalTime.parse("10:00:00.000000001"),
+    LocalTime.parse("10:00:00.000000002"),
+    Instant.parse("2024-01-01T09:00:00Z"),
+  ];
+  assert.equal(ValueSet.of(made()).size, 7);
+  assert.equal(ValueSet.of([...made(), ...made()]).size, 7);
+  const offsets = list(string().offsetDateTime()).unique();
+  assert.equal(offsets.decode(["2024-01-01T09:00Z", "2024-01-01T10:00+01:00"]).issues, undefined);
+  assert.equal(offsets.decode(["2024-01-01T09:00Z", "2024-01-01T09:00+00:00"]).issues?.list[0]?.code, "duplicate_element");
+  assert.equal(anything.unique().decode(parse("[1.5, 1.50]")).issues, undefined);
+  assert.equal(anything.unique().decode(parse("[1.5, 1.5]")).issues?.list[0]?.code, "duplicate_element");
 });
 
 test("tells the members of two sets apart by their keys when it compares the sets", () => {

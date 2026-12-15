@@ -338,6 +338,37 @@ export class Instant {
 /** A temporal value, as the operations that compare them take one. */
 export type Temporal = LocalDate | LocalTime | LocalDateTime | OffsetDateTime | Instant;
 
+/**
+ * A key two temporal values share exactly when they are the same value (spec/value-model.md,
+ * "Temporal values"): of one kind, the kind written first so that a date and a date-time never
+ * share one, with every part `equals` compares, to the nanosecond. An offset date-time's key holds
+ * its date-time as written and its offset, since two at one instant and different offsets are
+ * different values.
+ */
+export function temporalKey(value: Temporal): string {
+  if (isExactly(value, LocalDate)) {
+    return `D${dateParts(value)}`;
+  }
+  if (isExactly(value, LocalTime)) {
+    return `T${timeParts(value)}`;
+  }
+  if (isExactly(value, LocalDateTime)) {
+    return `L${dateParts(value.date)}T${timeParts(value.time)}`;
+  }
+  if (isExactly(value, OffsetDateTime)) {
+    return `O${dateParts(value.dateTime.date)}T${timeParts(value.dateTime.time)}@${value.offsetSeconds}`;
+  }
+  return `I${(value as Instant).epochSecond}.${(value as Instant).nanosecond}`;
+}
+
+function dateParts(date: LocalDate): string {
+  return `${date.year}:${date.month}:${date.day}`;
+}
+
+function timeParts(time: LocalTime): string {
+  return `${time.hour}:${time.minute}:${time.second}.${time.nanosecond}`;
+}
+
 /** Whether `value` is one of the five temporal values, of the class itself and not one extending it. */
 export function isTemporal(value: unknown): value is Temporal {
   return isExactly(value, LocalDate) || isExactly(value, LocalTime) || isExactly(value, LocalDateTime)

@@ -10,7 +10,7 @@ import { Float, compareFloats } from "./float.ts";
 import { type Issues, issuesOf } from "./issue.ts";
 import { HEIGHT, type Holder, eachMember, eachSetMember, holdsOthers, lexemeText, metaKindOf, partsOf } from "./metadata.ts";
 import { ValueSet, valueSetIndex, valueSetMembers } from "./set.ts";
-import type { Temporal } from "./temporal.ts";
+import { type Temporal, temporalKey } from "./temporal.ts";
 import { carriesLibraryTag, isExactly, madeBy } from "./copy.ts";
 import { components } from "./graph.ts";
 
@@ -433,13 +433,21 @@ export function keyOf(value: unknown): string | undefined {
       if (value === null) {
         return "z";
       }
-      if (isExactly(value, Decimal)) {
-        return `d${value.coefficient}:${value.scale}`;
+      switch (metaKindOf(value)) {
+        case "decimal":
+          return `d${(value as Decimal).coefficient}:${(value as Decimal).scale}`;
+        case "float": {
+          const { width, value: held } = value as Float;
+          return `f${width}:${Object.is(held, -0) ? "-0" : held}`;
+        }
+        case "lexeme":
+          // A JSON number kept as written is the same as another written alike.
+          return `x${lexemeText(value as object)}`;
+        case "temporal":
+          return temporalKey(value as Temporal);
+        default:
+          return undefined;
       }
-      if (isExactly(value, Float)) {
-        return `f${value.width}:${Object.is(value.value, -0) ? "-0" : value.value}`;
-      }
-      return undefined;
   }
 }
 
