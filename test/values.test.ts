@@ -316,6 +316,29 @@ test("finds a member that has changed since the set was made by what it holds no
   assert.equal(holding.has([]), true);
 });
 
+test("compares each element containsAll requires that has no key with the list as it is at each decode", () => {
+  class Count {
+    n: number;
+    constructor(n: number) {
+      this.n = n;
+    }
+    equals(other: unknown): boolean {
+      return other instanceof Count && other.n === this.n;
+    }
+  }
+  const anything = list(decoder((input) => ok(input)));
+  const one = new Count(1);
+  const changed = new Count(1);
+  const ones = anything.containsAll([one, changed]);
+  changed.n = 2;
+  assert.equal((ones.decode([one]).issues?.list[0]?.meta.missing as unknown[]).length, 1);
+  assert.equal((ones.decode([changed]).issues?.list[0]?.meta.missing as unknown[]).length, 1);
+  const two = new Count(2);
+  const oneAndTwo = anything.containsAll([one, two]);
+  two.n = 1;
+  assert.equal(oneAndTwo.decode([two]).issues, undefined);
+});
+
 test("reports a member unknown once however many strict decoders it is nested in, finding what was reported by its path", () => {
   const input = { a: 0, ...Object.fromEntries(SCALARS.map((i) => [`m${i}`, i])) };
   const nested = strict(strict(object(field("a", int())), ["a"]), ["a"]);

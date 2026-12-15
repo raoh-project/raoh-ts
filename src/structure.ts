@@ -21,7 +21,7 @@ import {
 import { elementsOf, isObject, kindOf, memberOf, membersOf } from "./input.ts";
 import { type Failed, Issue, Issues, type Result, failed, ok } from "./issue.ts";
 import { GETTER, boundTo, eachEntryOf, elementAt, inheritedProperty, isMap, isRecord, ownProperties } from "./data.ts";
-import { type Comparand, Comparison, comparand, compareCodePoints, includesSame, sameRun } from "./meta.ts";
+import { type Comparand, Comparison, comparand, compareCodePoints, includesSame, keyOf, sameRun } from "./meta.ts";
 import { described, describedMeta } from "./metadata.ts";
 import { type Path, pathArgument } from "./path.ts";
 import { string } from "./scalars.ts";
@@ -174,11 +174,13 @@ export class ListDecoder<E> extends Chain<E[]> {
     if (required.length === 0) {
       throw new RangeError("containsAll takes at least one element");
     }
-    // The required elements as classes of the same, so that each element of a list is looked for
-    // once among them, by its key where it has one.
+    // The required elements that have a key, as classes of the same, so that each element of a
+    // list is looked for once among them by its key. One without a key may hold a value outside the
+    // model, which can change after the decoder is made, so it is compared with the list's elements
+    // at each decode, as `contains` compares its one, and is in no class (-1).
     const classes = new SameIndex<Comparand>();
     const sameAtBuild = sameRun();
-    const classOf = required.map(({ compared }) => classes.add(compared, sameAtBuild));
+    const classOf = required.map(({ compared }) => (keyOf(compared) === undefined ? -1 : classes.add(compared, sameAtBuild)));
     return this.check((list) => {
       const comparison = new Comparison();
       // An element of the list is compared with a required one, as `contains` compares them.
@@ -190,7 +192,10 @@ export class ListDecoder<E> extends Chain<E[]> {
           found.add(at);
         }
       }
-      const missing = required.filter((_, i) => !found.has(classOf[i] as number));
+      const missing = required.filter(({ compared }, i) => {
+        const at = classOf[i] as number;
+        return at < 0 ? !list.some((each) => comparison.same(each, compared)) : !found.has(at);
+      });
       return missing.length > 0
         ? new Issue("missing_elements", {
           meta: describedMeta({ expected: required.map((r) => r.expected), missing: missing.map((r) => r.expected) }),
@@ -256,16 +261,26 @@ class SetDecoder<E> extends Chain<ValueSet<E>> {
 /** The elements that occur more than once, each once, in the order their second occurrences come in. */
 function duplicatesIn<E>(list: readonly E[]): E[] {
   const duplicates: E[] = [];
-  const seen = new SameIndex<E>();
-  const reported = new Set<number>();
-  const same = sameRun();
+  const seen: E[] = [];
+  const seenKeys = new Set<string>();
+  const reported = new Set<string>();
+  const comparison = new Comparison();
+  const same = (a: unknown, b: unknown): boolean => comparison.same(a, b);
+  const occurs = (values: readonly unknown[], value: unknown): boolean => values.some((each) => same(each, value));
   for (const element of list) {
-    const size = seen.size;
-    const at = seen.add(element, same);
-    if (at < size && !reported.has(at)) {
-      duplicates.push(element);
-      reported.add(at);
+    const key = keyOf(element);
+    if (key !== undefined) {
+      if (seenKeys.has(key) && !reported.has(key)) {
+        duplicates.push(element);
+        reported.add(key);
+      }
+      seenKeys.add(key);
+      continue;
     }
+    if (occurs(seen, element) && !occurs(duplicates, element)) {
+      duplicates.push(element);
+    }
+    seen.push(element);
   }
   return duplicates;
 }
