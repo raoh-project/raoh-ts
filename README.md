@@ -351,6 +351,13 @@ held in many places is written once and its text used wherever it is held, so a 
 its parts is written in time that grows with its parts and its text; one whose text is longer than
 a string can be is refused with a `RangeError`.
 
+`asArray(value)` and `asObject(value)` give the elements of an array and the members of an object
+of the input model, in order, as a decoder reads them, and `undefined` for a value of another kind.
+A library built on Raoh that changes a value before handing it to a decoder, such as one that reads
+a form's text as numbers, reads it by these and not again its own way: what they refuse, a decoder
+refuses, with the same `TypeError`, and no code of the program's runs to read a value, an array
+subclass's `map` and iterator included.
+
 The values a decoder gives are a `number` for `int`, `float` and `double`, a `bigint` for `long`, a
 `Decimal` (a coefficient and a scale) for `decimal`, a `ValueSet` for `toSet`, which tells +0 from
 -0 as a JavaScript `Set` does not, and a `Map` for `dict`.
